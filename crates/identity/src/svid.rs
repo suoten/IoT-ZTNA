@@ -170,7 +170,8 @@ impl SvidManager {
 fn extract_cert_serial(cert_pem: &str) -> Result<String> {
     let (_, pem) = x509_parser::pem::parse_x509_pem(cert_pem.as_bytes())
         .map_err(|e| Error::Certificate(format!("解析 SVID PEM 失败: {}", e)))?;
-    let (_, cert) = x509_parser::parse_x509_certificate(pem.contents())
+    let cert = pem
+        .parse_x509()
         .map_err(|e| Error::Certificate(format!("解析 X.509 证书失败: {}", e)))?;
-    Ok(hex::encode(cert.serial_number().to_bytes_be()))
+    Ok(hex::encode(cert.raw_serial()))
 }
