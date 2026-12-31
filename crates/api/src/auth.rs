@@ -124,6 +124,7 @@ impl AuthUser {
     }
 }
 
+#[axum::async_trait]
 impl<S> axum::extract::FromRequestParts<S> for AuthUser {
     type Rejection = StatusCode;
 

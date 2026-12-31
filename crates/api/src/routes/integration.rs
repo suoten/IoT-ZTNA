@@ -32,7 +32,7 @@ pub async fn receive_device_event(
             return Err(iot_ztna_common::Error::Config(format!(
                 "未知设备事件类型: {}",
                 event.event_type
-            )));
+            )).into());
         }
     };
 

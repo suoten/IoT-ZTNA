@@ -71,7 +71,7 @@ fn check_login_lock(key: &str) -> Result<(), iot_ztna_common::Error> {
                 return Err(iot_ztna_common::Error::Auth(format!(
                     "登录失败次数过多，请 {} 分钟后重试",
                     LOGIN_LOCKOUT_SECS / 60
-                )));
+                )).into());
             } else {
                 attempts.clear();
             }
@@ -144,19 +144,19 @@ async fn login(
         let (user_id, stored_hash, role, status) = match row {
             Ok(v) => v,
             Err(rusqlite::Error::QueryReturnedNoRows) => {
-                return Err(iot_ztna_common::Error::Auth("用户名或密码错误".to_string()));
+                return Err(iot_ztna_common::Error::Auth("用户名或密码错误".to_string()).into());
             }
             Err(e) => {
-                return Err(iot_ztna_common::Error::Database(format!("查询用户失败: {}", e)));
+                return Err(iot_ztna_common::Error::Database(format!("查询用户失败: {}", e)).into());
             }
         };
 
         if status != "active" {
-            return Err(iot_ztna_common::Error::Auth("账户已禁用，请联系管理员".to_string()));
+            return Err(iot_ztna_common::Error::Auth("账户已禁用，请联系管理员".to_string()).into());
         }
 
         if !crate::routes::user::verify_password_pub(&password, &stored_hash) {
-            return Err(iot_ztna_common::Error::Auth("用户名或密码错误".to_string()));
+            return Err(iot_ztna_common::Error::Auth("用户名或密码错误".to_string()).into());
         }
 
         // SEC-06: 旧格式（sha256$/弱 pbkdf2）哈希在登录成功后自动无感升级为 PBKDF2-310k

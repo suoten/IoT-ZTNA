@@ -134,7 +134,7 @@ pub async fn hot_load_bundle(
         return Err(iot_ztna_common::Error::Config(format!(
             "Bundle revision 不匹配: 文件为 {}，请求为 {}",
             bundle.revision, revision
-        )));
+        )).into());
     }
 
     // hot_load 内部会校验 SHA-256 校验和，失败即报错（不覆盖内存策略）
