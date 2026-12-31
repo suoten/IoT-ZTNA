@@ -168,9 +168,9 @@ impl SvidManager {
 
 /// GAP-03: 从 PEM 证书解析真实 X.509 序列号（hex 编码）
 fn extract_cert_serial(cert_pem: &str) -> Result<String> {
-    let pem = x509_parser::pem::Pem::parse(cert_pem.as_bytes())
+    let (_, pem) = x509_parser::pem::parse_x509_pem(cert_pem.as_bytes())
         .map_err(|e| Error::Certificate(format!("解析 SVID PEM 失败: {}", e)))?;
     let (_, cert) = x509_parser::parse_x509_certificate(pem.contents())
         .map_err(|e| Error::Certificate(format!("解析 X.509 证书失败: {}", e)))?;
-    Ok(hex::encode(cert.serial_number.to_bytes_be()))
+    Ok(hex::encode(cert.serial_number().to_bytes_be()))
 }
