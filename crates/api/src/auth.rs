@@ -124,7 +124,7 @@ impl AuthUser {
     }
 }
 
-impl<S: Send + Sync> axum::extract::FromRequestParts<S> for AuthUser {
+impl<S> axum::extract::FromRequestParts<S> for AuthUser {
     type Rejection = StatusCode;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
