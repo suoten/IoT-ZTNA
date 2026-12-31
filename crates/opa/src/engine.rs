@@ -489,9 +489,9 @@ fn compiled_regex(pattern: &str) -> Option<regex::Regex> {
         return cached.clone();
     }
 
-    let compiled = regex::Regex::builder()
+    let compiled = regex::RegexBuilder::new(pattern)
         .size_limit(1 << 20) // 1MB DFA 上限，防恶意大正则
-        .build(pattern)
+        .build()
         .ok();
 
     // 简单防膨胀：超限时清空缓存
