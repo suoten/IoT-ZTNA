@@ -521,7 +521,7 @@ mod tests {
             target: "10.0.0.5:502".to_string(),
             function_code: Some(4),
             topic: None,
-            behavior_score: 0.95,
+            behavior_score: Some(0.95),
             maintenance_mode: false,
         }
     }

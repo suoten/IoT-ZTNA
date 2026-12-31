@@ -35,7 +35,11 @@ jobs:
         run: |
           set -o pipefail
           cargo check --workspace --all-targets 2>&1 | tee /tmp/check.log || {
-            grep -aE "error(\[E[0-9]+\])?:" /tmp/check.log | head -50 | while IFS= read -r line; do echo "::error::$line"; done || true
+            grep -aA3 -E "error(\[E[0-9]+\])?:" /tmp/check.log | head -150 | python3 -c "
+import sys
+for line in sys.stdin.read().splitlines()[:100]:
+    print('::error::' + line.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
+" || true
             exit 1
           }
 
