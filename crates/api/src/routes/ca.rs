@@ -214,7 +214,7 @@ pub async fn download_backup(
             (
                 axum::http::StatusCode::OK,
                 [
-                    (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
+                    (axum::http::header::CONTENT_TYPE, "application/octet-stream".to_string()),
                     (
                         axum::http::header::CONTENT_DISPOSITION,
                         format!("attachment; filename=\"{}\"", filename),

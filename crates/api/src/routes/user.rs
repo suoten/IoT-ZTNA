@@ -382,7 +382,7 @@ pub async fn update_user(
     user.require_admin()?;
 
     let mut updates = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    let mut params: Vec<rusqlite::types::Value> = Vec::new();
 
     if let Some(role) = &req.role {
         if !["admin", "operator", "auditor"].contains(&role.as_str()) {
@@ -391,7 +391,7 @@ pub async fn update_user(
             )));
         }
         updates.push("role = ?");
-        params.push(Box::new(role.clone()));
+        params.push(rusqlite::types::Value::Text(role.clone()));
     }
 
     if let Some(status) = &req.status {
@@ -401,7 +401,7 @@ pub async fn update_user(
             )));
         }
         updates.push("status = ?");
-        params.push(Box::new(status.clone()));
+        params.push(rusqlite::types::Value::Text(status.clone()));
     }
 
     if updates.is_empty() {
@@ -409,7 +409,7 @@ pub async fn update_user(
     }
 
     updates.push("updated_at = ?");
-    params.push(Box::new(chrono::Utc::now().to_rfc3339()));
+    params.push(rusqlite::types::Value::Text(chrono::Utc::now().to_rfc3339()));
 
     let state_db = state.db.clone();
     let user_id_clone = user_id.clone();
@@ -454,8 +454,7 @@ pub async fn update_user(
 
         let set_clause = updates.join(", ");
         let sql = format!("UPDATE users SET {} WHERE id = ?", set_clause);
-        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        tx.execute(&sql, param_refs.as_slice())
+        tx.execute(&sql, rusqlite::params_from_iter(params))
             .map_err(|e| iot_ztna_common::Error::Database(format!("更新用户失败: {}", e)))?;
         tx.commit()
             .map_err(|e| iot_ztna_common::Error::Database(format!("提交事务失败: {}", e)))?;
