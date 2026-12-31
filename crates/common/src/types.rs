@@ -139,6 +139,10 @@ pub struct SvidResponse {
     pub svid: String,
     pub bundle: String,
     pub expires_at: DateTime<Utc>,
+    /// GAP-03: 设备私钥（PEM）。签发时一次性交付给设备客户端，
+    /// 网关侧不留存；历史调用方返回 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_key: Option<String>,
 }
 
 /// 策略状态
@@ -330,6 +334,24 @@ impl<T: Serialize> ApiResponse<T> {
 pub struct PaginationQuery {
     pub page: Option<u32>,
     pub page_size: Option<u32>,
+}
+
+impl PaginationQuery {
+    /// BUG-05: 统一分页规范化
+    ///
+    /// - page >= 1（page=0 会整数下溢导致 Panic）
+    /// - page_size 限制在 1..=200，防止超大 page_size 耗尽内存
+    ///
+    /// 返回 (page, page_size, offset)
+    pub fn normalized(&self) -> (u32, u32, u32) {
+        let page = self.page.unwrap_or(1).max(1);
+        let page_size = self
+            .page_size
+            .unwrap_or(20)
+            .clamp(1, 200);
+        let offset = (page - 1).saturating_mul(page_size);
+        (page, page_size, offset)
+    }
 }
 
 /// 分页响应

@@ -65,8 +65,7 @@ impl Database {
     }
 
     /// 列出所有证书
-    pub fn list_certificates(&self, limit: u32, offset: u32) -> Result<Vec<Certificate>> {
-        let conn = self.conn()?;
+    pub fn list_certificates(&self, limit: u32, offset: u32) -> Result<Vec<Certificate>> {        let conn = self.conn()?;
         let mut stmt = conn
             .prepare(
                 r#"SELECT id, spiffe_id, serial_number, pem, issued_at, expires_at, status
@@ -95,6 +94,48 @@ impl Database {
         Ok(certs)
     }
 
+    /// BUG-05: 证书总数（真实 COUNT，供分页 total 使用）
+    pub fn count_certificates(&self) -> Result<u64> {
+        let conn = self.conn()?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM certificates", [], |row| row.get(0))
+            .map_err(|e| Error::Database(format!("统计证书总数失败: {}", e)))?;
+        Ok(count as u64)
+    }
+
+    /// PERF-03: 按主键查询证书详情（避免全量加载 1000 条后内存 find）
+    pub fn get_certificate_by_id(&self, id: &str) -> Result<Option<Certificate>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(
+                r#"SELECT id, spiffe_id, serial_number, pem, issued_at, expires_at, status
+                   FROM certificates WHERE id = ?1"#,
+            )
+            .map_err(|e| Error::Database(format!("准备证书查询失败: {}", e)))?;
+        let cert = stmt
+            .query_row(params![id], |row| {
+                Ok(Certificate {
+                    id: row.get(0)?,
+                    spiffe_id: SpiffeId::parse(&row.get::<_, String>(1)?).unwrap_or_else(|_| SpiffeId::for_device("unknown", "unknown")),
+                    serial_number: row.get(2)?,
+                    pem: row.get(3)?,
+                    issued_at: DateTime::parse_from_rfc3339(&row.get::<_, String>(4)?).map(|dt| dt.with_timezone(&Utc)).unwrap_or_else(|_| Utc::now()),
+                    expires_at: DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?).map(|dt| dt.with_timezone(&Utc)).unwrap_or_else(|_| Utc::now()),
+                    status: match row.get::<_, String>(6)?.as_str() {
+                        "active" => CertificateStatus::Active,
+                        "revoked" => CertificateStatus::Revoked,
+                        _ => CertificateStatus::Expired,
+                    },
+                })
+            })
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(Error::Database(format!("查询证书失败: {}", e))),
+            })?;
+        Ok(cert)
+    }
+
     /// 更新证书状态
     pub fn update_certificate_status(
         &self,
@@ -111,8 +152,19 @@ impl Database {
     }
 
     /// 获取即将过期的证书（在指定天数内）
+    /// 获取 hours 小时内即将过期的活跃证书（精确小时窗口，供自动续期使用）
+    pub fn get_expiring_certificates_within_hours(&self, hours: u32) -> Result<Vec<Certificate>> {
+        let deadline = Utc::now() + chrono::Duration::hours(hours as i64);
+        self.query_expiring_before(&deadline)
+    }
+
+    /// 获取 days 天内即将过期的活跃证书
     pub fn get_expiring_certificates(&self, days: u32) -> Result<Vec<Certificate>> {
         let deadline = Utc::now() + chrono::Duration::days(days as i64);
+        self.query_expiring_before(&deadline)
+    }
+
+    fn query_expiring_before(&self, deadline: &DateTime<Utc>) -> Result<Vec<Certificate>> {
         let conn = self.conn()?;
         let mut stmt = conn
             .prepare(

@@ -22,9 +22,10 @@
 use crate::autoencoder::{AutoencoderEngine, AutoencoderModel, CalibrationParams};
 use chrono::{DateTime, Utc};
 use iot_ztna_common::{Error, Result};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// 模型版本状态
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +83,9 @@ pub struct ModelVersion {
 }
 
 /// 模型管理器
+///
+/// 版本记录持久化到 SQLite（`<storage_dir>/models.db`），
+/// 重启后自动恢复，避免内存态丢失（ARCH-02）。
 pub struct ModelManager {
     /// Autoencoder 引擎引用
     engine: Arc<AutoencoderEngine>,
@@ -89,15 +93,172 @@ pub struct ModelManager {
     versions: Arc<RwLock<Vec<ModelVersion>>>,
     /// 模型存储目录
     storage_dir: String,
+    /// 持久化数据库连接
+    db: Mutex<Connection>,
 }
 
+/// 建表语句
+const CREATE_MODEL_TABLE_SQL: &str = "
+CREATE TABLE IF NOT EXISTS model_versions (
+    id TEXT PRIMARY KEY,
+    version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    epochs INTEGER NOT NULL,
+    training_samples INTEGER NOT NULL,
+    validation_loss REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    activated_at TEXT,
+    created_by TEXT NOT NULL,
+    description TEXT NOT NULL,
+    calibration TEXT NOT NULL
+);
+";
+
 impl ModelManager {
-    pub fn new(engine: Arc<AutoencoderEngine>, storage_dir: &str) -> Self {
-        Self {
+    const DB_FILE: &str = "models.db";
+
+    pub fn new(engine: Arc<AutoencoderEngine>, storage_dir: &str) -> Result<Self> {
+        std::fs::create_dir_all(storage_dir)?;
+        let db_path = std::path::Path::new(storage_dir).join(Self::DB_FILE);
+        let db = Connection::open(&db_path).map_err(|e| {
+            Error::Internal(format!("打开模型版本数据库失败: {}", e))
+        })?;
+        db.execute_batch("PRAGMA journal_mode=WAL;")?;
+        db.execute_batch(CREATE_MODEL_TABLE_SQL)?;
+
+        let manager = Self {
             engine,
             versions: Arc::new(RwLock::new(Vec::new())),
             storage_dir: storage_dir.to_string(),
+            db: Mutex::new(db),
+        };
+        manager.load_versions_from_db()?;
+        tracing::info!(
+            storage_dir = storage_dir,
+            count = manager.versions.read().map_err(|e| {
+                Error::Internal(format!("获取版本读锁失败: {}", e))
+            })?.len(),
+            "模型版本已从数据库加载"
+        );
+        Ok(manager)
+    }
+
+    /// 启动时从数据库恢复版本记录
+    fn load_versions_from_db(&self) -> Result<()> {
+        let db = self.db.lock().map_err(|e| {
+            Error::Internal(format!("获取数据库锁失败: {}", e))
+        })?;
+        let mut stmt = db.prepare(
+            "SELECT id, version, status, epochs, training_samples, validation_loss, \
+             created_at, activated_at, created_by, description, calibration \
+             FROM model_versions ORDER BY created_at",
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let status_str: String = row.get(2)?;
+            let created_at: String = row.get(6)?;
+            let activated_at: Option<String> = row.get(7)?;
+            let calibration_json: String = row.get(10)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                status_str,
+                row.get::<_, i64>(3)?, // epochs
+                row.get::<_, i64>(4)?,
+                row.get::<_, f64>(5)?,
+                created_at,
+                activated_at,
+                row.get::<_, String>(8)?,
+                row.get::<_, String>(9)?,
+                calibration_json,
+            ))
+        })?;
+
+        let mut versions = self.versions.write().map_err(|e| {
+            Error::Internal(format!("获取版本写锁失败: {}", e))
+        })?;
+        versions.clear();
+
+        for row in rows {
+            let (id, version, status_str, epochs, training_samples, validation_loss,
+                 created_at, activated_at, created_by, description, calibration_json) = row?;
+            let status = parse_model_status(&status_str);
+            let created_at = DateTime::parse_from_rfc3339(&created_at)
+                .map_err(|e| Error::Internal(format!("解析 created_at 失败: {}", e)))?
+                .with_timezone(&Utc);
+            let activated_at = activated_at
+                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            let calibration: CalibrationParams = serde_json::from_str(&calibration_json)?;
+
+            versions.push(ModelVersion {
+                id,
+                version,
+                status,
+                epochs: epochs.max(0) as usize,
+                training_samples: training_samples.max(0) as usize,
+                validation_loss,
+                created_at,
+                activated_at,
+                created_by,
+                description,
+                calibration,
+            });
         }
+        Ok(())
+    }
+
+    /// 将版本记录插入数据库
+    fn insert_version_db(&self, v: &ModelVersion) -> Result<()> {
+        let db = self.db.lock().map_err(|e| {
+            Error::Internal(format!("获取数据库锁失败: {}", e))
+        })?;
+        db.execute(
+            "INSERT INTO model_versions \
+             (id, version, status, epochs, training_samples, validation_loss, \
+              created_at, activated_at, created_by, description, calibration) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                v.id,
+                v.version,
+                v.status.to_string(),
+                v.epochs as i64,
+                v.training_samples as i64,
+                v.validation_loss,
+                v.created_at.to_rfc3339(),
+                v.activated_at.map(|dt| dt.to_rfc3339()),
+                v.created_by,
+                v.description,
+                serde_json::to_string(&v.calibration)?,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 更新版本状态（激活/归档）
+    fn update_status_db(
+        &self,
+        id: &str,
+        status: &ModelStatus,
+        activated_at: Option<DateTime<Utc>>,
+    ) -> Result<()> {
+        let db = self.db.lock().map_err(|e| {
+            Error::Internal(format!("获取数据库锁失败: {}", e))
+        })?;
+        db.execute(
+            "UPDATE model_versions SET status = ?1, activated_at = ?2 WHERE id = ?3",
+            params![status.to_string(), activated_at.map(|dt| dt.to_rfc3339()), id],
+        )?;
+        Ok(())
+    }
+
+    /// 从数据库删除版本记录
+    fn delete_version_db(&self, id: &str) -> Result<()> {
+        let db = self.db.lock().map_err(|e| {
+            Error::Internal(format!("获取数据库锁失败: {}", e))
+        })?;
+        db.execute("DELETE FROM model_versions WHERE id = ?1", params![id])?;
+        Ok(())
     }
 
     /// 注册新模型版本
@@ -111,6 +272,19 @@ impl ModelManager {
         description: &str,
         calibration: CalibrationParams,
     ) -> Result<String> {
+        // 拒绝重复版本号，避免同名版本碰撞导致回滚歧义
+        {
+            let versions = self.versions.read().map_err(|e| {
+                Error::Internal(format!("获取版本读锁失败: {}", e))
+            })?;
+            if versions.iter().any(|v| v.version == version) {
+                return Err(Error::Internal(format!(
+                    "模型版本号已存在: {}",
+                    version
+                )));
+            }
+        }
+
         let id = uuid::Uuid::new_v4().to_string();
         let model_version = ModelVersion {
             id: id.clone(),
@@ -126,6 +300,8 @@ impl ModelManager {
             calibration,
         };
 
+        self.insert_version_db(&model_version)?;
+
         let mut versions = self.versions.write().map_err(|e| {
             Error::Internal(format!("获取版本写锁失败: {}", e))
         })?;
@@ -134,7 +310,7 @@ impl ModelManager {
         tracing::info!(
             version_id = %id,
             version = version,
-            "新模型版本已注册"
+            "新模型版本已注册并持久化"
         );
 
         Ok(id)
@@ -187,13 +363,16 @@ impl ModelManager {
         for v in versions.iter_mut() {
             if v.status == ModelStatus::Active {
                 v.status = ModelStatus::Archived;
+                self.update_status_db(&v.id, &ModelStatus::Archived, None)?;
             }
         }
 
         // 激活选定版本
+        let now = Utc::now();
         if let Some(v) = versions.iter_mut().find(|v| v.id == id) {
             v.status = ModelStatus::Active;
-            v.activated_at = Some(Utc::now());
+            v.activated_at = Some(now);
+            self.update_status_db(id, &ModelStatus::Active, Some(now))?;
         }
 
         tracing::info!(version_id = id, "模型版本已激活（热加载）");
@@ -221,6 +400,7 @@ impl ModelManager {
         }
 
         versions.retain(|v| v.id != id);
+        self.delete_version_db(id)?;
         tracing::info!(version_id = id, "模型版本已删除");
         Ok(())
     }
@@ -258,6 +438,17 @@ impl ModelManager {
     /// 获取模型存储目录
     pub fn storage_dir(&self) -> &str {
         &self.storage_dir
+    }
+}
+
+/// 解析数据库中的状态字符串，未知值回退为 Archived
+fn parse_model_status(s: &str) -> ModelStatus {
+    match s {
+        "training" => ModelStatus::Training,
+        "ready" => ModelStatus::Ready,
+        "active" => ModelStatus::Active,
+        "failed" => ModelStatus::Failed,
+        _ => ModelStatus::Archived,
     }
 }
 

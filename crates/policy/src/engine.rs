@@ -111,7 +111,18 @@ impl PolicyEngine {
         Ok(())
     }
 
+    /// DEP-05: 获取内存中已加载的规则数（供健康检查真实探测）
+    pub fn rule_count(&self) -> Result<usize> {
+        let rules = self.rules.read().map_err(|e| {
+            Error::Internal(format!("获取规则读锁失败: {}", e))
+        })?;
+        Ok(rules.len())
+    }
+
     /// 评估策略决策
+    ///
+    /// SEC-03: first-match-wins 语义（规则按优先级降序），高优先级 deny
+    /// 不会再被低优先级 allow 覆盖。
     pub fn evaluate(&self, request: &PolicyRequest) -> Result<PolicyResponse> {
         let rules = self.rules.read().map_err(|e| {
             Error::Internal(format!("获取规则读锁失败: {}", e))
@@ -132,11 +143,10 @@ impl PolicyEngine {
                     decision = %rule.decision,
                     "规则匹配"
                 );
-                // 第一个匹配的高优先级规则决定结果
-                if final_decision == PolicyDecision::Deny {
-                    final_decision = rule.decision.clone();
-                    final_reason = format!("匹配规则: {}", rule.name);
-                }
+                // SEC-03: 第一条命中规则立即短路决策
+                final_decision = rule.decision.clone();
+                final_reason = format!("匹配规则: {}", rule.name);
+                break;
             }
         }
 
@@ -154,6 +164,39 @@ impl PolicyEngine {
             }),
             "",
         )?;
+
+        Ok(PolicyResponse {
+            decision: final_decision,
+            reason: final_reason,
+            matched_rules,
+            timestamp: now,
+        })
+    }
+
+    /// BUG-12: 使用指定规则集做 dry-run 评估（不写审计、不影响内存规则），
+    /// 供策略模拟接口加载"正在编辑/查看"的那条策略参与模拟。
+    pub fn evaluate_with_rules(
+        &self,
+        rules: &[PolicyRule],
+        request: &PolicyRequest,
+    ) -> Result<PolicyResponse> {
+        // dry-run 复制并按优先级降序
+        let mut sorted: Vec<&PolicyRule> = rules.iter().collect();
+        sorted.sort_by(|a, b| b.priority.cmp(&a.priority));
+
+        let mut matched_rules = Vec::new();
+        let now = Utc::now();
+        let mut final_decision = PolicyDecision::Deny;
+        let mut final_reason = "默认拒绝：无匹配规则".to_string();
+
+        for rule in sorted {
+            if self.match_conditions(&rule.conditions, request, &now) {
+                matched_rules.push(rule.name.clone());
+                final_decision = rule.decision.clone();
+                final_reason = format!("匹配规则: {}", rule.name);
+                break;
+            }
+        }
 
         Ok(PolicyResponse {
             decision: final_decision,

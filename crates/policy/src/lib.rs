@@ -7,5 +7,5 @@ pub mod executor;
 pub mod manager;
 
 pub use engine::PolicyEngine;
-pub use executor::{NftablesExecutor, PolicyExecutor};
+pub use executor::{MemoryExecutor, PolicyExecutor};
 pub use manager::PolicyManager;

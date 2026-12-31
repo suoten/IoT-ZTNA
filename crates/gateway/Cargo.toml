@@ -28,3 +28,7 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 chrono.workspace = true
 anyhow.workspace = true
+async-trait.workspace = true
+hex.workspace = true
+ring.workspace = true
+axum-server = { version = "0.7", features = ["tls-rustls"] }

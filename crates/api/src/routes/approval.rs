@@ -13,6 +13,7 @@ use iot_ztna_common::{ApiResponse, PaginationQuery};
 use iot_ztna_storage::PolicyApproval;
 use serde::Deserialize;
 
+use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -79,22 +80,24 @@ pub async fn get_approval(
     Ok(Json(ApiResponse::ok(approval)))
 }
 
-/// 审批策略
+/// 审批策略（SEC-02: 仅管理员可审批；SEC-11: 审批人取自 JWT Claims）
 #[derive(Debug, Deserialize)]
 pub struct ReviewRequest {
     pub approved: bool,
-    pub reviewed_by: String,
     pub comment: String,
 }
 
 pub async fn review_approval(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
     Json(req): Json<ReviewRequest>,
 ) -> AppResult<serde_json::Value> {
+    user.require_admin()?;
+
     let db = state.db.clone();
     let approval_id = id.clone();
-    let reviewed_by = req.reviewed_by.clone();
+    let reviewed_by = user.username().to_string();
     let comment = req.comment.clone();
     let approved = req.approved;
 
@@ -126,7 +129,7 @@ pub async fn review_approval(
     // 审计日志
     let action = if req.approved { "approve_policy" } else { "reject_policy" };
     state.db.audit(
-        &req.reviewed_by,
+        user.username(),
         action,
         &id,
         if req.approved { "approved" } else { "rejected" },
@@ -140,26 +143,28 @@ pub async fn review_approval(
     }))))
 }
 
-/// 提交策略审批
+/// 提交策略审批（SEC-11: 提交人取自 JWT Claims）
 #[derive(Debug, Deserialize)]
 pub struct SubmitApprovalRequest {
     pub policy_id: String,
     pub policy_name: String,
     pub rego_content: String,
-    pub submitted_by: String,
 }
 
 pub async fn submit_approval(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(req): Json<SubmitApprovalRequest>,
 ) -> AppResult<String> {
+    user.require_write()?;
+
     let db = state.db.clone();
     let policy_id = req.policy_id.clone();
     let policy_name_for_audit = req.policy_name.clone();
     let policy_name = req.policy_name.clone();
     let rego_content = req.rego_content.clone();
-    let submitted_by_for_audit = req.submitted_by.clone();
-    let submitted_by = req.submitted_by.clone();
+    let submitted_by_for_audit = user.username().to_string();
+    let submitted_by = user.username().to_string();
 
     let approval_id = tokio::task::spawn_blocking(move || -> iot_ztna_common::Result<String> {
         db.create_policy_approval(&policy_id, &policy_name, &rego_content, &submitted_by)

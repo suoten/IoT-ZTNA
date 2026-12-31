@@ -20,8 +20,34 @@ use iot_ztna_ai::{
 };
 use serde::Deserialize;
 
+use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::state::AppState;
+
+/// PERF-06: 训练参数上界
+const MAX_EPOCHS: usize = 500;
+const MAX_BATCH_SIZE: usize = 512;
+const MAX_LEARNING_RATE: f64 = 1.0;
+
+/// 校验训练参数（PERF-06: 拒绝任意 epochs/batch_size 打满线程池）
+fn validate_train_params(epochs: usize, batch_size: usize, learning_rate: f64) -> Result<(), iot_ztna_common::Error> {
+    if epochs == 0 || epochs > MAX_EPOCHS {
+        return Err(iot_ztna_common::Error::Config(format!(
+            "epochs 必须在 1..={} 之间", MAX_EPOCHS
+        )));
+    }
+    if batch_size == 0 || batch_size > MAX_BATCH_SIZE {
+        return Err(iot_ztna_common::Error::Config(format!(
+            "batch_size 必须在 1..={} 之间", MAX_BATCH_SIZE
+        )));
+    }
+    if learning_rate <= 0.0 || learning_rate > MAX_LEARNING_RATE {
+        return Err(iot_ztna_common::Error::Config(format!(
+            "learning_rate 必须在 (0, {}] 之间", MAX_LEARNING_RATE
+        )));
+    }
+    Ok(())
+}
 
 /// 获取当前模型信息
 pub async fn get_model_info(
@@ -52,15 +78,18 @@ pub async fn list_model_versions(
     Ok(Json(ApiResponse::ok(versions)))
 }
 
-/// 激活模型版本（热加载）
+/// 激活模型版本（热加载，仅管理员；SEC-11: 操作者取自 JWT）
 pub async fn activate_model_version(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<serde_json::Value> {
+    user.require_admin()?;
+
     state.model_manager.activate_version(&id)?;
 
     state.db.audit(
-        "admin",
+        user.username(),
         "activate_model",
         &id,
         "success",
@@ -73,15 +102,18 @@ pub async fn activate_model_version(
     }))))
 }
 
-/// 回滚模型版本
+/// 回滚模型版本（仅管理员）
 pub async fn rollback_model_version(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<serde_json::Value> {
+    user.require_admin()?;
+
     state.model_manager.rollback_version(&id)?;
 
     state.db.audit(
-        "admin",
+        user.username(),
         "rollback_model",
         &id,
         "success",
@@ -94,15 +126,18 @@ pub async fn rollback_model_version(
     }))))
 }
 
-/// 删除模型版本
+/// 删除模型版本（仅管理员）
 pub async fn delete_model_version(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<()> {
+    user.require_admin()?;
+
     state.model_manager.delete_version(&id)?;
 
     state.db.audit(
-        "admin",
+        user.username(),
         "delete_model",
         &id,
         "success",
@@ -113,36 +148,46 @@ pub async fn delete_model_version(
     Ok(Json(ApiResponse::ok(())))
 }
 
-/// 训练请求
+/// 训练请求（SEC-11: created_by 由服务端取自 JWT，不再信任客户端）
 #[derive(Debug, Deserialize)]
 pub struct TrainRequest {
     pub epochs: Option<usize>,
     pub learning_rate: Option<f64>,
     pub batch_size: Option<usize>,
-    pub created_by: String,
     pub description: Option<String>,
 }
 
-/// 训练模型
+/// 训练模型（SEC-02: 写权限；PERF-06: 参数上界）
 pub async fn train_model(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(req): Json<TrainRequest>,
 ) -> AppResult<serde_json::Value> {
+    user.require_write()?;
+
     let engine = state.ae_engine.clone();
 
-    // 在后台线程中训练（避免阻塞请求）
+    let epochs = req.epochs.unwrap_or(100);
+    let batch_size = req.batch_size.unwrap_or(32);
+    let learning_rate = req.learning_rate.unwrap_or(0.001);
+    validate_train_params(epochs, batch_size, learning_rate)?;
+
     let config = TrainingConfig {
-        epochs: req.epochs.unwrap_or(100),
-        learning_rate: req.learning_rate.unwrap_or(0.001),
-        batch_size: req.batch_size.unwrap_or(32),
+        epochs,
+        learning_rate,
+        batch_size,
         ..Default::default()
     };
 
     let trainer = ModelTrainer::new(engine.clone());
-    let created_by = req.created_by.clone();
-    let description = req.description.clone().unwrap_or_else(|| "训练完成".to_string());
+    let created_by = user.username().to_string();
+    let description = req.description.unwrap_or_else(|| "训练完成".to_string());
 
-    // 生成模拟训练数据（实际生产中从行为历史中提取）
+    // GAP-05: 如实标注训练数据来源为内置模拟演示数据
+    tracing::warn!(
+        operator = created_by,
+        "模型训练使用内置模拟演示数据（GAP-05），生产训练数据应来自持久化行为历史"
+    );
     let training_data = generate_training_data();
 
     let result = tokio::task::spawn_blocking(move || {
@@ -151,8 +196,12 @@ pub async fn train_model(
     .await
     .map_err(|e| iot_ztna_common::Error::Internal(format!("训练任务失败: {}", e)))??;
 
-    // 注册新版本
-    let version_str = format!("1.{}", chrono::Utc::now().timestamp() % 1000);
+    // ARCH-02 阶段性整改: 版本号改用时间戳+短随机后缀，消除 %1000 每 16 分钟的碰撞
+    let version_str = format!(
+        "1.{}-{}",
+        chrono::Utc::now().format("%Y%m%d"),
+        &uuid::Uuid::new_v4().simple().to_string()[..6]
+    );
     let cal_lower = result.calibration.lower_anchor;
     let cal_upper = result.calibration.upper_anchor;
     let version_id = state.model_manager.register_version(
@@ -178,6 +227,7 @@ pub async fn train_model(
             "final_loss": result.final_loss,
             "validation_loss": result.validation_loss,
             "duration_secs": result.duration_secs,
+            "data_source": "simulated",
         }),
         "",
     )?;
@@ -185,6 +235,7 @@ pub async fn train_model(
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "version_id": version_id,
         "version": version_str,
+        "data_source": "simulated",
         "final_loss": result.final_loss,
         "validation_loss": result.validation_loss,
         "training_samples": result.training_samples,
@@ -197,16 +248,24 @@ pub async fn train_model(
     }))))
 }
 
-/// 在线微调
+/// 在线微调（SEC-02: 写权限；PERF-06: 参数上界）
 pub async fn fine_tune_model(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(req): Json<TrainRequest>,
 ) -> AppResult<serde_json::Value> {
+    user.require_write()?;
+
+    let epochs = req.epochs.unwrap_or(50);
+    let batch_size = req.batch_size.unwrap_or(16);
+    let learning_rate = req.learning_rate.unwrap_or(0.0001);
+    validate_train_params(epochs, batch_size, learning_rate)?;
+
     let engine = state.ae_engine.clone();
     let config = TrainingConfig {
-        epochs: req.epochs.unwrap_or(50),
-        learning_rate: req.learning_rate.unwrap_or(0.0001),
-        batch_size: req.batch_size.unwrap_or(16),
+        epochs,
+        learning_rate,
+        batch_size,
         ..Default::default()
     };
 
@@ -223,10 +282,11 @@ pub async fn fine_tune_model(
         "final_loss": result.final_loss,
         "validation_loss": result.validation_loss,
         "duration_secs": result.duration_secs,
+        "data_source": "simulated",
     }))))
 }
 
-/// 导出模型（ONNX 格式）
+/// 导出模型（GAP-05: 格式名如实标注为 JSON 权重导出，非 ONNX protobuf）
 pub async fn export_model(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -235,7 +295,9 @@ pub async fn export_model(
     let base64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &data);
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
-        "format": "onnx-json",
+        // GAP-05: 如实标注格式，避免误导用户为 ONNX protobuf
+        "format": "json-weights",
+        "note": "JSON 权重导出（非 ONNX protobuf），可经 Custom Op 加载",
         "size": data.len(),
         "data": base64,
     }))))

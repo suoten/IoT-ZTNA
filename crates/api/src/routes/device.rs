@@ -10,6 +10,7 @@ use iot_ztna_common::{
 };
 use serde::Deserialize;
 
+use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -18,9 +19,7 @@ pub async fn list_devices(
     State(state): State<AppState>,
     axum::extract::Query(pagination): axum::extract::Query<PaginationQuery>,
 ) -> AppResult<PagedResponse<Device>> {
-    let page = pagination.page.unwrap_or(1);
-    let page_size = pagination.page_size.unwrap_or(20);
-    let offset = (page - 1) * page_size;
+    let (page, page_size, offset) = pagination.normalized();
 
     let devices = state
         .db
@@ -45,14 +44,26 @@ pub async fn get_device(
     Ok(Json(ApiResponse::ok(device)))
 }
 
-/// 注册设备
+/// 注册设备（SEC-02: 写权限；SEC-11: 操作者取自 JWT）
 pub async fn register_device(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(req): Json<DeviceRegistrationRequest>,
 ) -> AppResult<Device> {
+    user.require_write()?;
+
     let (device, _svid) = state
         .registration
         .register_device(req, &state.svid_manager)?;
+
+    let _ = state.db.audit(
+        user.username(),
+        "register_device",
+        &device.spiffe_id.to_string(),
+        "success",
+        serde_json::json!({"serial_number": device.serial_number}),
+        "",
+    );
 
     // 广播设备上线事件
     let _ = state.device_tx.send(serde_json::json!({
@@ -64,11 +75,14 @@ pub async fn register_device(
     Ok(Json(ApiResponse::ok(device)))
 }
 
-/// 删除设备
+/// 删除设备（仅管理员）
 pub async fn delete_device(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<()> {
+    user.require_admin()?;
+
     let device = state
         .db
         .get_device_by_serial(&id)?
@@ -79,11 +93,14 @@ pub async fn delete_device(
     Ok(Json(ApiResponse::ok(())))
 }
 
-/// 吊销设备
+/// 吊销设备（SEC-02: 写权限）
 pub async fn revoke_device(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<()> {
+    user.require_write()?;
+
     let device = state
         .db
         .get_device_by_serial(&id)?
@@ -91,7 +108,7 @@ pub async fn revoke_device(
 
     state
         .revocation
-        .revoke_device(&device.spiffe_id, "通过 API 吊销")?;
+        .revoke_device(&device.spiffe_id, &format!("通过 API 由 {} 吊销", user.username()))?;
 
     // 广播告警
     let _ = state.alert_tx.send(serde_json::json!({
@@ -103,11 +120,14 @@ pub async fn revoke_device(
     Ok(Json(ApiResponse::ok(())))
 }
 
-/// 恢复设备
+/// 恢复设备（SEC-02: 写权限）
 pub async fn reactivate_device(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<()> {
+    user.require_write()?;
+
     let device = state
         .db
         .get_device_by_serial(&id)?
@@ -118,12 +138,15 @@ pub async fn reactivate_device(
     Ok(Json(ApiResponse::ok(())))
 }
 
-/// 设置维护模式
+/// 设置维护模式（SEC-02: 写权限）
 pub async fn set_maintenance(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<MaintenanceRequest>,
 ) -> AppResult<()> {
+    user.require_write()?;
+
     let device = state
         .db
         .get_device_by_serial(&id)?

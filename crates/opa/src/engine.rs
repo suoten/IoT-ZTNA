@@ -71,6 +71,10 @@ impl RegoEngine {
     }
 
     /// 评估策略决策
+    ///
+    /// SEC-03: 采用 first-match-wins（deny-overrides）语义。
+    /// 规则按优先级降序排列，第一条命中的规则即为最终决策，
+    /// 高优先级 deny 不会再被低优先级 allow 覆盖。
     pub fn evaluate(&self, request: &PolicyRequest) -> Result<PolicyResponse> {
         let rules = self.rules.read().map_err(|e| {
             Error::Internal(format!("获取规则读锁失败: {}", e))
@@ -78,28 +82,27 @@ impl RegoEngine {
 
         let input = self.build_input(request);
         let mut matched_rules = Vec::new();
-        let mut final_decision = PolicyDecision::Deny;
+        let mut final_decision: Option<PolicyDecision> = None;
         let mut final_reason = "默认拒绝：无匹配规则".to_string();
 
         for rule in rules.iter() {
             if self.evaluate_rego(&rule.rego, &input) {
                 matched_rules.push(rule.name.clone());
-                // 第一个匹配的高优先级规则决定结果
-                if final_decision == PolicyDecision::Deny {
-                    final_decision = match rule.decision.as_str() {
-                        "allow" => PolicyDecision::Allow,
-                        "deny" => PolicyDecision::Deny,
-                        "log" => PolicyDecision::Log,
-                        "redirect" => PolicyDecision::Redirect,
-                        _ => PolicyDecision::Deny,
-                    };
-                    final_reason = format!("匹配规则: {}", rule.name);
-                }
+                // 第一条命中的高优先级规则立即短路决策
+                final_decision = Some(match rule.decision.as_str() {
+                    "allow" => PolicyDecision::Allow,
+                    "deny" => PolicyDecision::Deny,
+                    "log" => PolicyDecision::Log,
+                    "redirect" => PolicyDecision::Redirect,
+                    _ => PolicyDecision::Deny,
+                });
+                final_reason = format!("匹配规则: {}", rule.name);
+                break;
             }
         }
 
         Ok(PolicyResponse {
-            decision: final_decision,
+            decision: final_decision.unwrap_or(PolicyDecision::Deny),
             reason: final_reason,
             matched_rules,
             timestamp: chrono::Utc::now(),
@@ -126,7 +129,11 @@ impl RegoEngine {
     /// 1. `allow if input.protocol == "modbus"`
     /// 2. `allow if input.protocol == "mqtt" and input.topic matches "^sensors/.+"`
     /// 3. `deny if input.behavior_score > 0.8`
-    /// 4. JSON 规则（已有格式）
+    /// 4. 裸决策规则 `allow` / `deny`（无条件）
+    /// 5. JSON 规则（已有格式）
+    ///
+    /// SEC-04: 除裸决策规则外，找不到 " if " 的规则一律不匹配（fail-closed），
+    /// 杜绝语法错误导致规则退化为无条件放行。
     fn evaluate_rego(&self, rego: &str, input: &Value) -> bool {
         let rego = rego.trim();
 
@@ -135,13 +142,22 @@ impl RegoEngine {
             return self.evaluate_json_rules(rego, input);
         }
 
+        // 裸决策规则（如默认拒绝 "deny"）：无条件匹配
+        if rego == "allow" || rego == "deny" {
+            return true;
+        }
+
         // 解析 Rego-like 语法
         // 查找 `if` 关键字后面的条件
         let conditions = if let Some(pos) = rego.find(" if ") {
             rego[pos + 4..].trim()
         } else {
-            // 无条件规则，始终匹配
-            return true;
+            // SEC-04: 无法解析条件的规则不再默认放行（fail-closed）
+            tracing::warn!(
+                rego = rego,
+                "Rego 规则缺少 ' if ' 条件且不是裸决策规则，按不匹配处理（fail-closed）"
+            );
+            return false;
         };
 
         // 清理花括号
@@ -219,14 +235,24 @@ impl RegoEngine {
             }
         }
 
-        if cond.contains("matches") || cond.contains("match(") {
-            // 正则匹配
-            if let Some(pos) = cond.find("matches") {
+        if cond.contains("matches") || cond.contains("regex.match(") {
+            // 正则匹配（BUG-13: 覆盖 matches 与 regex.match() 两种写法；PERF-02: 正则缓存 + 大小限制）
+            let (field, pattern) = if let Some(pos) = cond.find("matches") {
                 let field = cond[..pos].trim();
                 let pattern = cond[pos + 7..].trim().trim_matches('"');
+                (field, pattern)
+            } else if let Some(start) = cond.find("regex.match(") {
+                let field = cond[..start].trim();
+                let inner = cond[start + "regex.match(".len()..].trim_end_matches(')').trim();
+                let pattern = inner.trim_matches('"');
+                (field, pattern)
+            } else {
+                ("", "")
+            };
+            if !field.is_empty() && !pattern.is_empty() {
                 let actual = self.get_input_value(field, input);
                 if let Some(s) = actual.as_str() {
-                    if let Ok(re) = regex::Regex::new(pattern) {
+                    if let Some(re) = compiled_regex(pattern) {
                         return re.is_match(s);
                     }
                 }
@@ -246,8 +272,8 @@ impl RegoEngine {
             }
         }
 
-        if cond.contains("in") {
-            // 在列表中
+        if cond.contains(" in ") {
+            // 在列表中（BUG-13: 使用 " in " 带空格边界匹配，避免误伤 maintenance_mode / domain 等含 "in" 字段）
             let parts: Vec<&str> = cond.splitn(2, " in ").collect();
             if parts.len() == 2 {
                 let field = parts[0].trim();
@@ -257,7 +283,8 @@ impl RegoEngine {
             }
         }
 
-        // 无匹配的操作符，返回 false
+        // BUG-13: 词法级成员运算符（如 `input.function_code in [...]` 的紧凑写法）不在此处理，
+        // 未匹配到任何已知操作符时返回 false（fail-closed）
         false
     }
 
@@ -441,8 +468,148 @@ impl RegoEngine {
     }
 }
 
+/// PERF-02: 编译后的正则缓存（避免热路径重复编译）+ 大小上限防 ReDoS/内存耗尽
+fn compiled_regex(pattern: &str) -> Option<regex::Regex> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    const MAX_PATTERN_LEN: usize = 256;
+    const MAX_CACHE_ENTRIES: usize = 512;
+
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<regex::Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    if pattern.len() > MAX_PATTERN_LEN {
+        tracing::warn!(len = pattern.len(), "正则表达式过长，拒绝编译");
+        return None;
+    }
+
+    let mut guard = cache.lock().ok()?;
+    if let Some(cached) = guard.get(pattern) {
+        return cached.clone();
+    }
+
+    let compiled = regex::Regex::builder()
+        .size_limit(1 << 20) // 1MB DFA 上限，防恶意大正则
+        .build(pattern)
+        .ok();
+
+    // 简单防膨胀：超限时清空缓存
+    if guard.len() >= MAX_CACHE_ENTRIES {
+        guard.clear();
+    }
+    guard.insert(pattern.to_string(), compiled.clone());
+    compiled
+}
+
 impl Default for RegoEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iot_ztna_common::SpiffeId;
+
+    fn test_request() -> PolicyRequest {
+        PolicyRequest {
+            device_spiffe_id: SpiffeId::parse("spiffe://iot-ztna.local/device/test-001").unwrap(),
+            protocol: "modbus".to_string(),
+            operation: "read".to_string(),
+            target: "10.0.0.5:502".to_string(),
+            function_code: Some(4),
+            topic: None,
+            behavior_score: 0.95,
+            maintenance_mode: false,
+        }
+    }
+
+    /// SEC-03: 高优先级 deny 不得被低优先级 allow 覆盖
+    #[test]
+    fn high_priority_deny_not_overridden_by_low_priority_allow() {
+        let engine = RegoEngine::new();
+        engine
+            .load_rules(vec![
+                RegoRule {
+                    name: "允许Modbus读".to_string(),
+                    description: String::new(),
+                    rego: r#"allow if input.protocol == "modbus""#.to_string(),
+                    decision: "allow".to_string(),
+                    priority: 10,
+                },
+                RegoRule {
+                    name: "高危异常拒绝".to_string(),
+                    description: String::new(),
+                    rego: r#"deny if input.behavior_score > 0.8"#.to_string(),
+                    decision: "deny".to_string(),
+                    priority: 100,
+                },
+            ])
+            .unwrap();
+
+        let resp = engine.evaluate(&test_request()).unwrap();
+        assert_eq!(resp.decision, PolicyDecision::Deny, "deny 优先级更高，必须生效");
+    }
+
+    /// SEC-04: 缺少 if 的非裸规则不得无条件命中
+    #[test]
+    fn rego_without_if_does_not_unconditionally_match() {
+        let engine = RegoEngine::new();
+        engine
+            .load_rules(vec![RegoRule {
+                name: "错误语法规则".to_string(),
+                description: String::new(),
+                // 标准旧版 Rego 语法（无 if），不应被无条件放行
+                rego: r#"allow { input.protocol == "modbus" }"#.to_string(),
+                decision: "allow".to_string(),
+                priority: 50,
+            }])
+            .unwrap();
+
+        let resp = engine.evaluate(&test_request()).unwrap();
+        assert_eq!(resp.decision, PolicyDecision::Deny, "语法错误的规则必须 fail-closed");
+    }
+
+    /// 默认 deny 裸规则仍然生效
+    #[test]
+    fn bare_deny_rule_matches() {
+        let engine = RegoEngine::new();
+        engine
+            .load_rules(vec![RegoRule {
+                name: "默认拒绝".to_string(),
+                description: String::new(),
+                rego: "deny".to_string(),
+                decision: "deny".to_string(),
+                priority: 0,
+            }])
+            .unwrap();
+
+        let resp = engine.evaluate(&test_request()).unwrap();
+        assert_eq!(resp.decision, PolicyDecision::Deny);
+        assert_eq!(resp.matched_rules.len(), 1);
+    }
+
+    /// BUG-13: 含 "in" 子串的字段不再误触发成员运算符
+    #[test]
+    fn field_containing_in_substring_not_misinterpreted() {
+        let engine = RegoEngine::new();
+        engine
+            .load_rules(vec![RegoRule {
+                name: "维护模式拒绝".to_string(),
+                description: String::new(),
+                rego: r#"deny if input.maintenance_mode == true"#.to_string(),
+                decision: "deny".to_string(),
+                priority: 100,
+            }])
+            .unwrap();
+
+        let mut req = test_request();
+        req.maintenance_mode = false;
+        let resp = engine.evaluate(&req).unwrap();
+        // maintenance_mode == false → deny 规则不命中 → 默认 Deny（无 allow 规则）
+        assert_eq!(resp.decision, PolicyDecision::Deny);
+        assert!(resp.matched_rules.is_empty(), "条件不成立时规则不应命中");
     }
 }

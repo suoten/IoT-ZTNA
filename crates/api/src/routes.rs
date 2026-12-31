@@ -25,25 +25,107 @@ use axum::{
     extract::State,
     Json,
 };
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::limit::RequestBodyLimitLayer;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use crate::auth::{LoginRequest, LoginResponse};
+use crate::auth::{AuthUser, LoginRequest, LoginResponse};
 use crate::state::AppState;
 use iot_ztna_common::ApiResponse;
+
+/// 登录暴力破解防护（SEC-09）
+///
+/// 以客户端 IP 为键统计最近失败次数：
+/// - 10 分钟内连续失败 >= 5 次 → 锁定 15 分钟
+/// - 采用滑动窗口的简化实现（固定窗口清理）
+const LOGIN_MAX_FAILURES: usize = 5;
+const LOGIN_WINDOW_SECS: u64 = 600;
+const LOGIN_LOCKOUT_SECS: u64 = 900;
+
+type LoginAttemptMap = Arc<Mutex<HashMap<String, Vec<Instant>>>>;
+
+static LOGIN_ATTEMPTS: std::sync::OnceLock<LoginAttemptMap> = std::sync::OnceLock::new();
+
+fn login_attempts() -> LoginAttemptMap {
+    LOGIN_ATTEMPTS
+        .get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+        .clone()
+}
+
+/// 检查客户端是否处于登录锁定状态
+fn check_login_lock(key: &str) -> Result<(), iot_ztna_common::Error> {
+    let mut map = login_attempts().lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let window = Duration::from_secs(LOGIN_WINDOW_SECS + LOGIN_LOCKOUT_SECS);
+
+    if let Some(attempts) = map.get_mut(key) {
+        attempts.retain(|t| now.duration_since(*t) < window);
+        // 判定锁定：最近窗口内的失败次数达到上限，且最早一次仍在锁定期内
+        if attempts.len() >= LOGIN_MAX_FAILURES {
+            let earliest = attempts.iter().min().copied().unwrap_or(now);
+            if now.duration_since(earliest) < Duration::from_secs(LOGIN_LOCKOUT_SECS) {
+                return Err(iot_ztna_common::Error::Auth(format!(
+                    "登录失败次数过多，请 {} 分钟后重试",
+                    LOGIN_LOCKOUT_SECS / 60
+                )));
+            } else {
+                attempts.clear();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 记录一次登录失败
+fn record_login_failure(key: &str) {
+    let mut map = login_attempts().lock().unwrap_or_else(|e| e.into_inner());
+    let attempts = map.entry(key.to_string()).or_default();
+    attempts.push(Instant::now());
+    attempts.retain(|t| t.elapsed() < Duration::from_secs(LOGIN_WINDOW_SECS));
+}
+
+/// 清除客户端失败记录（登录成功后）
+fn clear_login_failures(key: &str) {
+    let mut map = login_attempts().lock().unwrap_or_else(|e| e.into_inner());
+    map.remove(key);
+}
+
+/// 提取客户端标识（IP）：优先 X-Forwarded-For / X-Real-IP
+fn client_key(headers: &axum::http::HeaderMap) -> String {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|s| s.trim().to_string())
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
 
 /// 登录接口
 async fn login(
     State(state): State<AppState>,
+    axum::extract::ConnectInfo(_addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> AppResult<LoginResponse> {
+    let key = client_key(&headers);
+    check_login_lock(&key)?;
+
     let db = state.db.clone();
     let username = req.username.clone();
     let password = req.password.clone();
 
     // 在阻塞线程中执行数据库查询 + 密码验证
-    let result = tokio::task::spawn_blocking(move || -> Result<(String, String), iot_ztna_common::Error> {
+    let result = tokio::task::spawn_blocking(move || -> Result<(String, String, Option<String>), iot_ztna_common::Error> {
         let conn = db.conn()?;
 
         let row = conn.query_row(
@@ -77,6 +159,19 @@ async fn login(
             return Err(iot_ztna_common::Error::Auth("用户名或密码错误".to_string()));
         }
 
+        // SEC-06: 旧格式（sha256$/弱 pbkdf2）哈希在登录成功后自动无感升级为 PBKDF2-310k
+        let upgraded_hash = if crate::routes::user::needs_hash_upgrade(&stored_hash) {
+            let new_hash = crate::routes::user::hash_password_pub(&password)
+                .map_err(|e| iot_ztna_common::Error::Internal(format!("密码哈希失败: {}", e)))?;
+            let _ = conn.execute(
+                "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+                rusqlite::params![new_hash, user_id],
+            );
+            Some(new_hash)
+        } else {
+            None
+        };
+
         // 更新最后登录时间
         let now = chrono::Utc::now().to_rfc3339();
         let _ = conn.execute(
@@ -84,10 +179,22 @@ async fn login(
             rusqlite::params![now, user_id],
         );
 
-        Ok((user_id, role))
+        Ok((user_id, role, upgraded_hash))
     }).await.map_err(|e| iot_ztna_common::Error::Internal(format!("登录任务失败: {}", e)))?;
 
-    let (_user_id, role) = result?;
+    let (_user_id, role, _upgraded) = match result {
+        Ok(v) => {
+            clear_login_failures(&key);
+            v
+        }
+        Err(e) => {
+            // 密码错误类失败计入限流
+            if matches!(e, iot_ztna_common::Error::Auth(_)) {
+                record_login_failure(&key);
+            }
+            return Err(e.into());
+        }
+    };
 
     let token = state.auth_config
         .sign_token(&req.username, &role, 24)
@@ -99,23 +206,63 @@ async fn login(
     })))
 }
 
+/// 获取当前登录用户信息（FE-02）
+async fn auth_me(user: AuthUser) -> AppResult<serde_json::Value> {
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "username": user.username(),
+        "role": user.0.role,
+        "exp": user.0.exp,
+    }))))
+}
+
+/// 修改自己的密码（FE-02：无需遍历用户列表，直接从 JWT 获取身份）
+async fn change_own_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<crate::routes::user::ChangePasswordRequest>,
+) -> AppResult<()> {
+    crate::routes::user::do_change_password(&state, user.username(), &req.old_password, &req.new_password).await?;
+    Ok(Json(ApiResponse::ok(())))
+}
+
 /// 创建 API 路由
 pub fn create_router(state: AppState) -> Router {
-    // 生产级 CORS：允许特定来源而非 permissive
-    let cors = CorsLayer::new()
-        .allow_methods([
+    // SEC-09: CORS 白名单来自环境变量 ZTNA_CORS_ORIGINS（逗号分隔）；
+    // 未配置时默认仅同源（不注入 CORS 头），杜绝 allow_origin(Any)
+    let cors = {
+        let origins: Vec<axum::http::HeaderValue> = std::env::var("ZTNA_CORS_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse().ok())
+            .collect();
+
+        let base = CorsLayer::new().allow_methods([
             axum::http::Method::GET,
             axum::http::Method::POST,
             axum::http::Method::PUT,
             axum::http::Method::DELETE,
             axum::http::Method::OPTIONS,
-        ])
-        .allow_headers(Any)
-        .allow_origin(Any); // 生产环境应配置为具体前端域名
+        ]);
+        if origins.is_empty() {
+            // 同源部署：不启用跨域
+            base
+        } else {
+            base.allow_headers([
+                axum::http::header::AUTHORIZATION,
+                axum::http::header::CONTENT_TYPE,
+                axum::http::header::ACCEPT,
+            ])
+            .allow_origin(origins)
+        }
+    };
 
     let api_v1 = Router::new()
         // 认证
         .route("/auth/login", post(login))
+        .route("/auth/me", get(auth_me))
+        .route("/auth/me/password", post(change_own_password))
         // 设备管理
         .route("/devices", get(device::list_devices).post(device::register_device))
         .route("/devices/:id", get(device::get_device).delete(device::delete_device))
@@ -132,7 +279,7 @@ pub fn create_router(state: AppState) -> Router {
         // 策略管理 - 注意: 静态路由必须在动态路由之前
         .route("/policies", get(policy::list_policies).post(policy::create_policy))
         .route("/policies/default-rules", get(policy::default_rules))
-.route("/policies/templates", get(policy::policy_templates))
+        .route("/policies/templates", get(policy::policy_templates))
         .route("/policies/:id", get(policy::get_policy).put(policy::update_policy).delete(policy::delete_policy))
         .route("/policies/:id/publish", axum::routing::post(policy::publish_policy))
         .route("/policies/:id/simulate", axum::routing::post(policy::simulate_policy))
@@ -184,13 +331,15 @@ pub fn create_router(state: AppState) -> Router {
         .route("/ca/cert", get(ca::download_ca_cert))
         .route("/ca/regenerate", axum::routing::post(ca::regenerate_ca))
         .route("/ca/backup", axum::routing::post(ca::backup_database))
-.route("/ca/backups", get(ca::list_backups))
-.route("/ca/backups/:filename", get(ca::download_backup))
+        .route("/ca/backups", get(ca::list_backups))
+        .route("/ca/backups/:filename", get(ca::download_backup))
         // 用户管理
         .route("/users", get(user::list_users).post(user::create_user))
         .route("/users/:id", axum::routing::put(user::update_user).delete(user::delete_user))
         .route("/users/:id/password", axum::routing::post(user::change_password))
-        .route("/users/:id/reset-password", axum::routing::post(user::reset_password));
+        .route("/users/:id/reset-password", axum::routing::post(user::reset_password))
+        // SEC-09: 限制请求体大小，防止超大 JSON 导致 OOM
+        .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024));
 
     // 前端静态文件服务（SPA fallback: 找不到文件时返回 index.html）
     let static_dir = std::env::var("ZTNA_STATIC_DIR").unwrap_or_else(|_| "console/dist".to_string());
@@ -199,10 +348,20 @@ pub fn create_router(state: AppState) -> Router {
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(index_file));
 
+    // SEC-09: 基础安全响应头
+    let security_headers = axum::middleware::map_response(|mut res: axum::response::Response| {
+        let h = res.headers_mut();
+        h.insert("x-content-type-options", axum::http::HeaderValue::from_static("nosniff"));
+        h.insert("x-frame-options", axum::http::HeaderValue::from_static("DENY"));
+        h.insert("referrer-policy", axum::http::HeaderValue::from_static("no-referrer"));
+        res
+    });
+
     Router::new()
         .route("/ws", get(crate::ws::ws_handler))
         .nest("/api/v1", api_v1)
         .fallback_service(serve_dir)
+        .layer(security_headers)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .layer(axum::middleware::from_fn_with_state(

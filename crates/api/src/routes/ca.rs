@@ -1,4 +1,9 @@
 //! CA 管理 API
+//!
+//! 整改要点:
+//! - DEP-04: 统一以 state.config 为唯一配置真源（不再读取未声明的 ZTNA_* 环境变量）
+//! - BUG-04: 备份统一走安全在线备份（参数化路径的 VACUUM INTO）
+//! - PERF-07: 备份下载改为流式响应 + 严格文件名白名单
 
 use axum::{
     extract::State,
@@ -7,13 +12,29 @@ use axum::{
 };
 use iot_ztna_common::ApiResponse;
 
+use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::state::AppState;
 
+/// CA 证书目录（以配置为准；DEP-04 整改）
+fn cert_dir(state: &AppState) -> String {
+    config::cert_dir_of(&state.config)
+}
+
+mod config {
+    pub fn cert_dir_of(config: &iot_ztna_common::GatewayConfig) -> String {
+        // 证书目录与 CA 证书路径保持同目录
+        std::path::Path::new(&config.tls.ca_cert_path)
+            .parent()
+            .map(|p| p.display().to_string())
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| "data/certs".to_string())
+    }
+}
+
 /// 下载 CA 证书 (PEM 格式)
-pub async fn download_ca_cert(State(_state): State<AppState>) -> Response {
-    let cert_dir = std::env::var("ZTNA_CERT_DIR").unwrap_or_else(|_| "data/certs".to_string());
-    let cert_path = format!("{}/ca.crt", cert_dir);
+pub async fn download_ca_cert(State(state): State<AppState>) -> Response {
+    let cert_path = format!("{}/ca.crt", cert_dir(&state));
     let pem = match std::fs::read_to_string(&cert_path) {
         Ok(content) => content,
         Err(e) => {
@@ -38,43 +59,71 @@ pub async fn download_ca_cert(State(_state): State<AppState>) -> Response {
         .into_response()
 }
 
-/// 重新生成 Root CA
-pub async fn regenerate_ca(State(_state): State<AppState>) -> AppResult<()> {
-    let trust_domain = std::env::var("ZTNA_TRUST_DOMAIN")
-        .unwrap_or_else(|_| "iot-ztna.local".to_string());
-    let cert_dir = std::env::var("ZTNA_CERT_DIR").unwrap_or_else(|_| "data/certs".to_string());
+/// 重新生成 Root CA（仅管理员，SEC-02）
+pub async fn regenerate_ca(State(state): State<AppState>, user: AuthUser) -> AppResult<()> {
+    user.require_admin()?;
+
+    // DEP-04: 信任域与证书目录取自 state.config
+    let trust_domain = state.config.trust_domain.clone();
+    let dir = cert_dir(&state);
 
     let new_ca = iot_ztna_identity::CertificateAuthority::generate(&trust_domain)
         .map_err(|e| iot_ztna_common::Error::Certificate(format!("重新生成 CA 失败: {}", e)))?;
 
     new_ca
-        .save_to_dir(std::path::Path::new(&cert_dir))
+        .save_to_dir(std::path::Path::new(&dir))
         .map_err(|e| iot_ztna_common::Error::Certificate(format!("保存 CA 失败: {}", e)))?;
 
-    tracing::warn!("Root CA 已重新生成，需要重启服务以应用更改");
+    // SEC-11: 操作者取自 JWT Claims
+    let _ = state.db.audit(
+        user.username(),
+        "regenerate_ca",
+        "root-ca",
+        "success",
+        serde_json::json!({"trust_domain": trust_domain}),
+        "",
+    );
+
+    tracing::warn!("Root CA 已重新生成（SEC-10: 私钥 0600），需要重启服务以应用更改；所有已签发证书将失效");
 
     Ok(Json(ApiResponse::ok(())))
 }
 
-/// 备份数据库
-pub async fn backup_database(State(_state): State<AppState>) -> AppResult<serde_json::Value> {
-    let db_path = std::env::var("ZTNA_DB_PATH").unwrap_or_else(|_| "data/ztna.db".to_string());
+/// 备份数据库（仅管理员）
+pub async fn backup_database(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<serde_json::Value> {
+    user.require_admin()?;
+
+    // DEP-04: 数据库路径取自 state.config
     let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
     let filename = format!("ztna-backup-{}.db", timestamp);
     let backup_path = format!("data/backups/{}", filename);
-    let backup_size = std::fs::metadata(&db_path)
-        .map(|m| m.len())
-        .unwrap_or(0);
 
     // 确保备份目录存在
     if let Some(parent) = std::path::Path::new(&backup_path).parent() {
         std::fs::create_dir_all(parent).map_err(iot_ztna_common::Error::Io)?;
     }
 
-    std::fs::copy(&db_path, &backup_path)
-        .map_err(|e| iot_ztna_common::Error::Internal(format!("数据库备份失败: {}", e)))?;
+    // BUG-04: 使用 storage 层安全在线备份（VACUUM INTO，路径单引号已转义）
+    state.db.backup(std::path::Path::new(&backup_path))?;
 
-    tracing::info!("数据库已备份到 {}", backup_path);
+    // BUG-04: 返回备份完成后文件的真实大小
+    let backup_size = std::fs::metadata(&backup_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let _ = state.db.audit(
+        user.username(),
+        "backup_database",
+        &filename,
+        "success",
+        serde_json::json!({"size": backup_size}),
+        "",
+    );
+
+    tracing::info!("数据库已备份到 {}（{} 字节）", backup_path, backup_size);
 
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "path": backup_path,
@@ -85,7 +134,8 @@ pub async fn backup_database(State(_state): State<AppState>) -> AppResult<serde_
 }
 
 /// 列出所有备份文件
-pub async fn list_backups(State(_state): State<AppState>) -> AppResult<Vec<serde_json::Value>> {
+pub async fn list_backups(State(state): State<AppState>, user: AuthUser) -> AppResult<Vec<serde_json::Value>> {
+    user.require_admin()?;
     let backup_dir = "data/backups";
     let mut backups: Vec<serde_json::Value> = vec![];
 
@@ -122,13 +172,31 @@ pub async fn list_backups(State(_state): State<AppState>) -> AppResult<Vec<serde
     Ok(Json(ApiResponse::ok(backups)))
 }
 
-/// 下载备份文件
+/// 下载备份文件（PERF-07: 严格文件名白名单 + 流式响应）
 pub async fn download_backup(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
+    user: AuthUser,
     axum::extract::Path(filename): axum::extract::Path<String>,
 ) -> Response {
-    // 安全检查：防止路径穿越
-    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+    if user.require_admin().is_err() {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::err("FORBIDDEN", "需要管理员权限")),
+        )
+            .into_response();
+    }
+
+    // PERF-07: 严格白名单 ^[A-Za-z0-9._-]+\.db$，且不含路径穿越
+    let valid = {
+        let bytes = filename.as_bytes();
+        bytes.len() <= 128
+            && filename.ends_with(".db")
+            && bytes
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'.' || *c == b'_' || *c == b'-')
+            && !filename.contains("..")
+    };
+    if !valid {
         return (
             axum::http::StatusCode::BAD_REQUEST,
             Json(ApiResponse::<()>::err("INVALID_FILENAME", "无效的文件名")),
@@ -138,18 +206,21 @@ pub async fn download_backup(
 
     let backup_path = format!("data/backups/{}", filename);
 
-    match std::fs::read(&backup_path) {
-        Ok(data) => {
+    // PERF-07: 流式响应，避免整个文件读入内存（边缘设备 OOM 风险）
+    match tokio::fs::File::open(&backup_path).await {
+        Ok(file) => {
+            let stream = tokio_util::io::ReaderStream::new(file);
+            let body = axum::body::Body::from_stream(stream);
             (
                 axum::http::StatusCode::OK,
                 [
                     (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
                     (
                         axum::http::header::CONTENT_DISPOSITION,
-                        &*format!("attachment; filename=\"{}\"", filename),
+                        format!("attachment; filename=\"{}\"", filename),
                     ),
                 ],
-                data,
+                body,
             )
                 .into_response()
         }

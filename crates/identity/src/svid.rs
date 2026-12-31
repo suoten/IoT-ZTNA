@@ -34,6 +34,9 @@ impl SvidManager {
     }
 
     /// 为设备签发 SVID 证书
+    ///
+    /// GAP-03: 数据库记录证书的真实 X.509 序列号（与 CRL/OCSP 匹配），
+    /// 并把设备私钥随响应一次性交付（skip 序列化），网关不再留存私钥。
     pub fn issue_svid(&self, spiffe_id: &SpiffeId) -> Result<SvidResponse> {
         // 检查设备是否存在
         let device = self
@@ -48,13 +51,16 @@ impl SvidManager {
         }
 
         // 签发证书
-        let (cert_pem, _key_pem, expires_at) = self.ca.issue_svid(spiffe_id, self.svid_ttl_days)?;
+        let (cert_pem, key_pem, expires_at) = self.ca.issue_svid(spiffe_id, self.svid_ttl_days)?;
+
+        // GAP-03: 解析证书内真实序列号，替代 UUID 冒充
+        let serial_number = extract_cert_serial(&cert_pem)?;
 
         // 存储证书
         let cert = Certificate {
             id: Uuid::new_v4().to_string(),
             spiffe_id: spiffe_id.clone(),
-            serial_number: Uuid::new_v4().to_string(),
+            serial_number,
             pem: cert_pem.clone(),
             issued_at: Utc::now(),
             expires_at,
@@ -76,6 +82,8 @@ impl SvidManager {
             svid: cert_pem,
             bundle: self.ca.trust_bundle_pem(),
             expires_at,
+            // GAP-03: 私钥一次性交付设备，网关侧不落盘
+            private_key: Some(key_pem),
         })
     }
 
@@ -93,19 +101,32 @@ impl SvidManager {
     }
 
     /// 自动续期检查（对即将过期的证书自动续期）
+    ///
+    /// BUG-10: 先签发新证、成功后再作废旧证，避免签发失败导致设备断联；
+    /// 续期窗口按精确小时数比较。
     pub fn auto_renew(&self) -> Result<Vec<SvidResponse>> {
-        let expiring = self.db.get_expiring_certificates(self.renewal_trigger_hours / 24 + 1)?;
+        let expiring = self
+            .db
+            .get_expiring_certificates_within_hours(self.renewal_trigger_hours)?;
         let mut renewed = Vec::new();
         for cert in expiring {
             if cert.status != CertificateStatus::Active {
                 continue;
             }
-            // 旧证书标记过期
-            self.db
-                .update_certificate_status(&cert.id, &CertificateStatus::Expired)?;
-            // 签发新证书
+            // 先签发新证书
             match self.issue_svid(&cert.spiffe_id) {
                 Ok(resp) => {
+                    // 签发成功后才将旧证书标记为已过期（Superseded）
+                    if let Err(e) = self
+                        .db
+                        .update_certificate_status(&cert.id, &CertificateStatus::Expired)
+                    {
+                        tracing::warn!(
+                            cert_id = %cert.id,
+                            error = %e,
+                            "标记旧证书为已过期失败（新证书已生效）"
+                        );
+                    }
                     tracing::info!(
                         spiffe_id = %cert.spiffe_id,
                         "证书自动续期成功"
@@ -113,10 +134,11 @@ impl SvidManager {
                     renewed.push(resp);
                 }
                 Err(e) => {
+                    // BUG-10: 签发失败时旧证书保持 Active，设备不断联
                     tracing::error!(
                         spiffe_id = %cert.spiffe_id,
                         error = %e,
-                        "证书续期失败"
+                        "证书续期失败（旧证书保持有效）"
                     );
                 }
             }
@@ -142,4 +164,13 @@ impl SvidManager {
     pub fn cleanup_expired(&self) -> Result<u64> {
         self.db.mark_expired_certificates()
     }
+}
+
+/// GAP-03: 从 PEM 证书解析真实 X.509 序列号（hex 编码）
+fn extract_cert_serial(cert_pem: &str) -> Result<String> {
+    let pem = x509_parser::pem::Pem::parse(cert_pem.as_bytes())
+        .map_err(|e| Error::Certificate(format!("解析 SVID PEM 失败: {}", e)))?;
+    let (_, cert) = x509_parser::parse_x509_certificate(pem.contents())
+        .map_err(|e| Error::Certificate(format!("解析 X.509 证书失败: {}", e)))?;
+    Ok(hex::encode(cert.serial_number.to_bytes_be()))
 }

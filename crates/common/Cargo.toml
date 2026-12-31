@@ -13,3 +13,4 @@ uuid.workspace = true
 tracing.workspace = true
 rusqlite.workspace = true
 ring.workspace = true
+toml = "0.8"

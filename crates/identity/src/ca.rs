@@ -145,10 +145,44 @@ impl CertificateAuthority {
     }
 
     /// 持久化 CA 到目录
+    ///
+    /// SEC-10: Unix 上私钥文件权限强制 0600、证书目录 0700，
+    /// 防止同主机低权限用户读取 Root CA 私钥伪造信任域证书。
     pub fn save_to_dir(&self, dir: &std::path::Path) -> Result<()> {
-        std::fs::create_dir_all(dir).map_err(|e| Error::Io(e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(dir)
+                .map_err(|e| Error::Io(e))?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(dir).map_err(|e| Error::Io(e))?;
+        }
+
+        // 证书公钥可 0644
         std::fs::write(dir.join("ca.crt"), &self.root_cert_pem).map_err(|e| Error::Io(e))?;
-        std::fs::write(dir.join("ca.key"), &self.root_key_pem).map_err(|e| Error::Io(e))?;
+
+        // 私钥必须 0600
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(dir.join("ca.key"))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, self.root_key_pem.as_bytes()))
+                .map_err(|e| Error::Io(e))?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(dir.join("ca.key"), &self.root_key_pem).map_err(|e| Error::Io(e))?;
+        }
         Ok(())
     }
 

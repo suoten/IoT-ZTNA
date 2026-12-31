@@ -14,12 +14,10 @@ pub async fn list_audit_logs(
     State(state): State<AppState>,
     axum::extract::Query(pagination): axum::extract::Query<PaginationQuery>,
 ) -> AppResult<PagedResponse<AuditLog>> {
-    let page = pagination.page.unwrap_or(1);
-    let page_size = pagination.page_size.unwrap_or(50);
-    let offset = (page - 1) * page_size;
+    let (page, page_size, offset) = pagination.normalized();
 
     let logs = state.db.list_audit_logs(page_size, offset)?;
-    let total = logs.len() as u64;
+    let total = state.db.count_audit_logs()?;
 
     Ok(Json(ApiResponse::ok(PagedResponse {
         items: logs,

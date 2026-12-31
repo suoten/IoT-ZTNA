@@ -105,8 +105,14 @@ impl DataPlaneManager {
         // 尝试 eBPF
         let (executor, use_ebpf) = match ebpf::EbpfExecutor::try_new(table_name) {
             Some(ebpf_exec) => {
-                tracing::info!("✅ eBPF/XDP 数据面已初始化");
-                (Arc::new(ebpf_exec) as Arc<dyn DataPlaneExecutor>, true)
+                // GAP-01: 模拟模式下不算真实 eBPF
+                let real = ebpf_exec.mode() == "ebpf";
+                if real {
+                    tracing::info!("✅ eBPF/XDP 数据面已初始化（内核态）");
+                } else {
+                    tracing::info!("⚠️ eBPF 处于【模拟模式】（未加载内核程序，规则仅用户态生效）");
+                }
+                (Arc::new(ebpf_exec) as Arc<dyn DataPlaneExecutor>, real)
             }
             None => {
                 tracing::info!("⚠️ eBPF 不可用，降级到 nftables");

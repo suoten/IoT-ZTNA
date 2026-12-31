@@ -70,11 +70,28 @@ impl RegistrationService {
     }
 
     /// 验证注册令牌
+    ///
+    /// BUG-07: 通过原子 UPDATE ... WHERE used = 0 AND expires_at > now
+    /// 抢占式消费令牌，杜绝同一令牌在过期前的无限重放。
     pub fn validate_token(&self, token: &str) -> Result<RegistrationToken> {
         let conn = self.db.conn()?;
+        let now = Utc::now().to_rfc3339();
+
+        // 原子消费：仅当未使用且未过期时将 used 置 1
+        let affected = conn
+            .execute(
+                "UPDATE registration_tokens SET used = 1 WHERE token = ?1 AND used = 0 AND expires_at > ?2",
+                rusqlite::params![token, now],
+            )
+            .map_err(|e| Error::Database(format!("消费注册令牌失败: {}", e)))?;
+
+        if affected != 1 {
+            return Err(Error::InvalidRegistrationToken);
+        }
+
         let row = conn
             .query_row(
-                "SELECT token, serial_number, hardware_fingerprint, expires_at, used FROM registration_tokens WHERE token = ?1",
+                "SELECT token, serial_number, hardware_fingerprint, expires_at FROM registration_tokens WHERE token = ?1",
                 rusqlite::params![token],
                 |row| {
                     Ok(RegistrationToken {
@@ -91,15 +108,7 @@ impl RegistrationService {
 
         match row {
             Some(t) => {
-                if t.expires_at < Utc::now() {
-                    return Err(Error::InvalidRegistrationToken);
-                }
-                // 标记为已使用
-                conn.execute(
-                    "UPDATE registration_tokens SET used = 1 WHERE token = ?1",
-                    rusqlite::params![token],
-                )
-                .map_err(|e| Error::Database(format!("更新令牌状态失败: {}", e)))?;
+                tracing::info!(serial_number = %t.serial_number, "注册令牌已消费（一次性）");
                 Ok(t)
             }
             None => Err(Error::InvalidRegistrationToken),

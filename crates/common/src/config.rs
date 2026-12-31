@@ -53,7 +53,8 @@ impl Default for GatewayConfig {
             trust_domain: "iot-ztna.local".to_string(),
             gateway_id: "edge-gw-01".to_string(),
             listen_addr: "0.0.0.0".to_string(),
-            listen_port: 8443,
+            // DEP-01: 全仓库统一管理面端口为 9443
+            listen_port: 9443,
             tls: TlsConfig {
                 cert_path: "data/certs/gateway.crt".to_string(),
                 key_path: "data/certs/gateway.key".to_string(),
@@ -81,47 +82,21 @@ impl GatewayConfig {
     }
 
     /// 从 TOML 字符串加载
+    ///
+    /// DEP-06: 使用官方 toml crate 严格解析，解析失败返回明确错误
+    /// （不再手写解析器静默吞错、行内注释/转义字符串均可正确处理）。
     pub fn from_toml_str(s: &str) -> Result<Self> {
-        // 简易 TOML 解析，不依赖 toml crate
-        let mut config = GatewayConfig::default();
-        let mut current_section = String::new();
-        for line in s.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if line.starts_with('[') && line.ends_with(']') {
-                current_section = line[1..line.len() - 1].to_string();
-                continue;
-            }
-            if let Some((key, val)) = line.split_once('=') {
-                let key = key.trim();
-                let val = val.trim().trim_matches('"');
-                match (current_section.as_str(), key) {
-                    ("", "trust_domain") => config.trust_domain = val.to_string(),
-                    ("", "gateway_id") => config.gateway_id = val.to_string(),
-                    ("", "listen_addr") => config.listen_addr = val.to_string(),
-                    ("", "listen_port") => {
-                        config.listen_port = val.parse().unwrap_or(8443)
-                    }
-                    ("", "db_path") => config.db_path = val.to_string(),
-                    ("", "svid_ttl_days") => {
-                        config.svid_ttl_days = val.parse().unwrap_or(7)
-                    }
-                    ("", "log_level") => config.log_level = val.to_string(),
-                    ("", "offline_mode") => {
-                        config.offline_mode = val == "true"
-                    }
-                    ("", "nft_table") => config.nft_table = val.to_string(),
-                    ("tls", "cert_path") => config.tls.cert_path = val.to_string(),
-                    ("tls", "key_path") => config.tls.key_path = val.to_string(),
-                    ("tls", "ca_cert_path") => config.tls.ca_cert_path = val.to_string(),
-                    ("tls", "mtls_enabled") => {
-                        config.tls.mtls_enabled = val == "true"
-                    }
-                    _ => {}
-                }
-            }
+        let config: GatewayConfig = toml::from_str(s)
+            .map_err(|e| Error::Config(format!("解析 TOML 配置失败: {}", e)))?;
+        // 基础范围校验
+        if config.listen_port == 0 {
+            return Err(Error::Config("listen_port 不能为 0".to_string()));
+        }
+        if config.trust_domain.is_empty() {
+            return Err(Error::Config("trust_domain 不能为空".to_string()));
+        }
+        if config.svid_ttl_days == 0 {
+            return Err(Error::Config("svid_ttl_days 不能为 0".to_string()));
         }
         Ok(config)
     }

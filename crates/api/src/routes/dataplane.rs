@@ -11,6 +11,7 @@ use axum::{
 };
 use iot_ztna_common::ApiResponse;
 
+use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -23,6 +24,8 @@ pub async fn dataplane_stats(
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "mode": stats.mode,
         "is_ebpf": state.dataplane.is_ebpf(),
+        // GAP-01: 前端依据 simulated 字段如实展示"模拟态/内核态"
+        "simulated": stats.mode.contains("simulated"),
         "active_rules": stats.active_rules,
         "packets_passed": stats.packets_passed,
         "packets_dropped": stats.packets_dropped,
@@ -30,14 +33,17 @@ pub async fn dataplane_stats(
     }))))
 }
 
-/// 清除所有数据面规则
+/// 清除所有数据面规则（仅管理员，SEC-02；操作者取自 JWT，SEC-11）
 pub async fn clear_all_rules(
     State(state): State<AppState>,
+    user: AuthUser,
 ) -> AppResult<serde_json::Value> {
+    user.require_admin()?;
+
     state.dataplane.executor().clear_all().await?;
 
     state.db.audit(
-        "admin",
+        user.username(),
         "clear_dataplane_rules",
         "all",
         "success",

@@ -12,3 +12,4 @@ tracing.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 rand.workspace = true
+rusqlite.workspace = true

@@ -69,6 +69,15 @@ impl Database {
         Ok(())
     }
 
+    /// BUG-05: 告警总数（真实 COUNT，供分页 total 使用）
+    pub fn count_alerts(&self) -> Result<u64> {
+        let conn = self.conn()?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM alerts", [], |row| row.get(0))
+            .map_err(|e| Error::Database(format!("统计告警总数失败: {}", e)))?;
+        Ok(count as u64)
+    }
+
     /// 统计未确认告警
     pub fn count_unacknowledged_alerts(&self) -> Result<u64> {
         let conn = self.conn()?;

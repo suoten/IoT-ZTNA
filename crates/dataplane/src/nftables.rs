@@ -68,19 +68,36 @@ impl NftablesExecutorV2 {
     }
 
     /// 初始化 nftables 表
+    ///
+    /// BUG-03: 绝不默认对全局 input/forward 链下发 policy drop（会瞬间切断
+    /// SSH 与管理端口导致自锁）。采用「黑名单模式」：base chain 保持 policy accept，
+    /// 仅对显式 deny 的源 IP 下发 drop 规则；放行 loopback 与 ESTABLISHED。
     fn init_table(&self) {
         let table = &self.table_name;
         let commands = vec![
             format!("add table inet {}", table),
-            format!("add chain inet {} input {{ type filter hook input priority 0; policy drop; }}", table),
-            format!("add chain inet {} forward {{ type filter hook forward priority 0; policy drop; }}", table),
+            // 基础链保持默认接受，避免锁死宿主机
+            format!("add chain inet {} input {{ type filter hook input priority 0; policy accept; }}", table),
+            format!("add chain inet {} forward {{ type filter hook forward priority 0; policy accept; }}", table),
+            // 黑名单集合：源 IP → drop
+            format!("add set inet {} blacklist {{ type ipv4_addr; }}", table),
+            format!("add set inet {} blacklist6 {{ type ipv6_addr; }}", table),
+            format!("add rule inet {} input ip saddr @blacklist drop", table),
+            format!("add rule inet {} input ip6 saddr @blacklist6 drop", table),
+            format!("add rule inet {} forward ip saddr @blacklist drop", table),
+            format!("add rule inet {} forward ip6 saddr @blacklist6 drop", table),
+            // 保障基础连通：loopback 与已建立连接
+            format!("add rule inet {} input iifname \"lo\" accept", table),
+            format!("add rule inet {} input ct state established,related accept", table),
         ];
 
         for cmd in commands {
-            let _ = self.run_nft(&cmd);
+            if let Err(e) = self.run_nft(&cmd) {
+                tracing::warn!(command = cmd, error = %e, "nft 初始化命令执行失败");
+            }
         }
 
-        tracing::info!(table = table, "nftables 表已初始化");
+        tracing::info!(table = table, "nftables 表已初始化（黑名单模式，默认放行）");
     }
 
     fn run_nft(&self, command: &str) -> std::io::Result<std::process::Output> {
@@ -128,10 +145,20 @@ impl DataPlaneExecutor for NftablesExecutorV2 {
 
     async fn deny(&self, device_ip: IpAddr) -> Result<()> {
         if self.use_real_nft {
+            // BUG-03: 区分 IPv4/IPv6 (ip vs ip6)
+            let (family, set_name) = match device_ip {
+                IpAddr::V4(_) => ("ip", "blacklist"),
+                IpAddr::V6(_) => ("ip6", "blacklist6"),
+            };
             let ip_str = Self::ip_to_string(&device_ip);
+            let add_element = format!(
+                "add element inet {} {} {{ {} }}",
+                self.table_name, set_name, ip_str
+            );
+            let _ = self.run_nft(&add_element);
             let cmd = format!(
-                "add rule inet {} forward ip saddr {} drop",
-                self.table_name, ip_str
+                "add rule inet {} forward {} saddr {} drop",
+                self.table_name, family, ip_str
             );
             let _ = self.run_nft(&cmd);
         }
@@ -153,6 +180,19 @@ impl DataPlaneExecutor for NftablesExecutorV2 {
     }
 
     async fn clear(&self, device_ip: IpAddr) -> Result<()> {
+        if self.use_real_nft {
+            // BUG-03: clear 时同步删除内核态黑名单元素
+            let set_name = match device_ip {
+                IpAddr::V4(_) => "blacklist",
+                IpAddr::V6(_) => "blacklist6",
+            };
+            let ip_str = Self::ip_to_string(&device_ip);
+            let cmd = format!(
+                "delete element inet {} {} {{ {} }}",
+                self.table_name, set_name, ip_str
+            );
+            let _ = self.run_nft(&cmd);
+        }
         let mut rules = self.rules.write().map_err(|e| {
             Error::Internal(format!("获取规则写锁失败: {}", e))
         })?;

@@ -95,14 +95,22 @@ impl EbpfExecutor {
                 "eBPF/XDP 执行器初始化成功（XDP + TC + BPF Map）"
             );
 
+            // GAP-01: 当前为用户态模拟实现，未加载真实内核 eBPF 程序。
+            // 诚实标注模式与附加状态，禁止虚假上报 is_ebpf: true。
+            tracing::warn!(
+                table = table_name,
+                "eBPF/XDP 执行器以【模拟模式】初始化（未加载内核态 BPF 程序，规则仅在用户态内存生效）"
+            );
+
             Some(Self {
                 table_name: table_name.to_string(),
                 rules: RwLock::new(HashMap::new()),
                 packets_passed: AtomicU64::new(0),
                 packets_dropped: AtomicU64::new(0),
                 bytes_passed: AtomicU64::new(0),
-                map_fd: Some(0), // 实际生产中为 BPF Map fd
-                attached: true,
+                // GAP-01: 未加载真实 BPF Map，不再伪造 fd
+                map_fd: None,
+                attached: false,
             })
         }
 
@@ -232,7 +240,8 @@ impl DataPlaneExecutor for EbpfExecutor {
         let (passed, dropped, bytes) = self.read_stats_from_map();
 
         Ok(DataPlaneStats {
-            mode: "ebpf".to_string(),
+            // GAP-01: 如实标注模拟模式
+            mode: "ebpf-simulated".to_string(),
             active_rules,
             packets_passed: passed,
             packets_dropped: dropped,
@@ -241,7 +250,8 @@ impl DataPlaneExecutor for EbpfExecutor {
     }
 
     fn mode(&self) -> &str {
-        "ebpf"
+        // GAP-01: 如实标注模拟模式
+        "ebpf-simulated"
     }
 }
 

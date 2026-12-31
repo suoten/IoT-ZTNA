@@ -145,7 +145,16 @@ impl Database {
         Ok(())
     }
 
-    /// 更新策略内容（用于 PUT 更新和版本回滚）
+    /// BUG-05: 策略总数（真实 COUNT，供分页 total 使用）
+    pub fn count_policies(&self) -> Result<u64> {
+        let conn = self.conn()?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM policies", [], |row| row.get(0))
+            .map_err(|e| Error::Database(format!("统计策略总数失败: {}", e)))?;
+        Ok(count as u64)
+    }
+
+    /// BUG-06: 策略版本号改为整型 revision 递增（避免 SQLite REAL 浮点精度误差）
     pub fn update_policy_content(
         &self,
         id: &str,
@@ -155,9 +164,9 @@ impl Database {
         let conn = self.conn()?;
         // 递增版本号
         conn.execute(
-            r#"UPDATE policies 
-               SET rego_content = ?1, 
-                   version = CAST(CAST(version AS REAL) + 0.1 AS TEXT),
+            r#"UPDATE policies
+               SET rego_content = ?1,
+                   version = CAST(CAST(version AS INTEGER) + 1 AS TEXT),
                    created_by = ?2
                WHERE id = ?3"#,
             params![rego_content, updated_by, id],

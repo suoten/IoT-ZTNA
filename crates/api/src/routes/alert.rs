@@ -6,6 +6,7 @@ use axum::{
 };
 use iot_ztna_common::{Alert, ApiResponse, PagedResponse, PaginationQuery};
 
+use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -14,12 +15,10 @@ pub async fn list_alerts(
     State(state): State<AppState>,
     axum::extract::Query(pagination): axum::extract::Query<PaginationQuery>,
 ) -> AppResult<PagedResponse<Alert>> {
-    let page = pagination.page.unwrap_or(1);
-    let page_size = pagination.page_size.unwrap_or(20);
-    let offset = (page - 1) * page_size;
+    let (page, page_size, offset) = pagination.normalized();
 
     let alerts = state.db.list_alerts(page_size, offset)?;
-    let total = alerts.len() as u64;
+    let total = state.db.count_alerts()?;
 
     Ok(Json(ApiResponse::ok(PagedResponse {
         items: alerts,
@@ -29,11 +28,24 @@ pub async fn list_alerts(
     })))
 }
 
-/// 确认告警
+/// 确认告警（SEC-02: 写权限）
 pub async fn acknowledge_alert(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<()> {
+    user.require_write()?;
+
     state.db.acknowledge_alert(&id)?;
+
+    let _ = state.db.audit(
+        user.username(),
+        "acknowledge_alert",
+        &id,
+        "success",
+        serde_json::json!({}),
+        "",
+    );
+
     Ok(Json(ApiResponse::ok(())))
 }
