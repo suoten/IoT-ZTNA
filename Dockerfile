@@ -58,7 +58,7 @@ ENV ZTNA_STATIC_DIR=/app/console/dist \
     ZTNA_ADMIN_PASS=admin123 \
     ZTNA_AUTH_ENABLED=true
 
-EXPOSE 8443
+EXPOSE 9443
 
 ENTRYPOINT ["/app/iot-ztna-gateway"]
 CMD ["-c", "/app/config/ztna.toml"]

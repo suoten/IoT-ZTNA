@@ -16,8 +16,13 @@ LimitNOFILE=65536
 Environment=ZTNA_STATIC_DIR=/opt/iot-ztna/console/dist
 Environment=RUST_LOG=info
 Environment=ZTNA_ADMIN_USER=admin
-Environment=ZTNA_ADMIN_PASS=admin123
-Environment=ZTNA_JWT_SECRET=change-this-in-production
+# 安全提示：不要在服务文件中写死弱密码。
+# ZTNA_ADMIN_PASS 未设置时首次启动会生成随机管理员密码并打印在日志中；
+# 如需指定，取消下行注释并替换为强密码：
+#Environment=ZTNA_ADMIN_PASS=change-me-strong-password
+# ZTNA_JWT_SECRET 未设置时会自动生成随机密钥并持久化到 data/jwt_secret；
+# 如需显式指定，取消下行注释：
+#Environment=ZTNA_JWT_SECRET=change-me-random-secret
 Environment=ZTNA_AUTH_ENABLED=true
 
 # 安全加固

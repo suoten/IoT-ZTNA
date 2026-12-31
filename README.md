@@ -6,7 +6,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-1.85+-DEA584?logo=rust" />
   <img src="https://img.shields.io/badge/Vue-3.4+-42b883?logo=vuedotjs" />
-  <img src="https://img.shields.io/badge/License-Apache--2.0-blue" />
+  <img src="https://img.shields.io/badge/License-MIT-blue" />
   <img src="https://img.shields.io/badge/Platform-Linux%20x86_64%2Farm64-success" />
 </p>
 
@@ -639,4 +639,4 @@ IoT 设备 ──► IoT-ZTNA (零信任安全)  ──► EdgeLiteGateway (边�
 
 ## License
 
-[Apache-2.0](LICENSE)
+[MIT](LICENSE)

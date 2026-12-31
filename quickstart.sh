@@ -39,7 +39,7 @@ sleep 5
 # 检查健康状态
 echo "🔍 检查服务健康状态..."
 for i in $(seq 1 10); do
-    if curl -sf http://localhost:8443/api/v1/health >/dev/null 2>&1; then
+    if curl -sfk https://localhost:9443/api/v1/health >/dev/null 2>&1; then
         echo "✅ 网关服务已就绪"
         break
     fi
@@ -75,12 +75,12 @@ echo "  ║         🎉 部署成功！                         ║"
 echo "  ╚══════════════════════════════════════════════╝"
 echo ""
 echo "  📌 访问地址："
-echo "     管理控制台：http://localhost:8443"
-echo "     健康检查：  http://localhost:8443/api/v1/health"
+echo "     管理控制台：https://localhost:9443"
+echo "     健康检查：  https://localhost:9443/api/v1/health"
 echo ""
 echo "  🔑 默认登录："
 echo "     用户名：admin"
-echo "     密码：  admin123"
+echo "     密码：  首次启动随机生成（见启动日志），或启动前设置 ZTNA_ADMIN_PASS"
 echo ""
 echo "  📖 常用命令："
 echo "     查看日志：  docker compose logs -f"

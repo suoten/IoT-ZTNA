@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+VERSION=$(grep -E '^\s*version\s*=' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
 PACKAGE_NAME="iot-ztna-offline-${VERSION}"
 DIST_DIR="dist/${PACKAGE_NAME}"
 
@@ -39,6 +39,7 @@ cp -r console/dist "${DIST_DIR}/web"
 
 # 2. 构建后端二进制 (x86_64)
 echo "[2/6] 构建后端二进制 (x86_64-unknown-linux-gnu)..."
+mkdir -p "${DIST_DIR}/bin"
 cargo build --release --target x86_64-unknown-linux-gnu
 cp target/x86_64-unknown-linux-gnu/release/iot-ztna-gateway "${DIST_DIR}/bin/iot-ztna-gateway-x86_64"
 
@@ -79,8 +80,11 @@ LimitNOFILE=65536
 Environment=ZTNA_STATIC_DIR=/opt/iot-ztna/web
 Environment=RUST_LOG=info
 Environment=ZTNA_ADMIN_USER=admin
-Environment=ZTNA_ADMIN_PASS=admin123
-Environment=ZTNA_JWT_SECRET=change-this-in-production
+# 安全提示：ZTNA_ADMIN_PASS 未设置时首次启动会生成随机管理员密码并打印在日志中；
+# 如需指定，取消下行注释并替换为强密码：
+#Environment=ZTNA_ADMIN_PASS=change-me-strong-password
+# ZTNA_JWT_SECRET 未设置时会自动生成随机密钥并持久化：
+#Environment=ZTNA_JWT_SECRET=change-me-random-secret
 Environment=ZTNA_AUTH_ENABLED=true
 
 # 安全加固
@@ -166,8 +170,8 @@ echo ""
 echo "  4. 初始化策略："
 echo "     ${INSTALL_DIR}/bin/iot-ztna-gateway --init-policy"
 echo ""
-echo "  5. 访问控制台：http://<服务器IP>:9443"
-echo "     默认登录：admin / admin123"
+echo "  5. 访问控制台：https://<服务器IP>:9443"
+echo "     登录用户：admin（密码未设置时首次启动随机生成，见启动日志）"
 echo ""
 echo "  6. 查看状态：systemctl status ${SERVICE_NAME}"
 echo "     查看日志：journalctl -u ${SERVICE_NAME} -f"
