@@ -46,7 +46,16 @@
         <span class="card-title">设备行为评估</span>
       </div>
       <n-space align="center" style="margin-bottom: 16px">
-        <n-input v-model:value="spiffeInput" placeholder="输入设备 SPIFFE ID" style="width: 400px">
+        <!-- UX-03: 设备下拉选择器，无需手敲完整 spiffe:// URI -->
+        <n-select
+          v-model:value="selectedDevice"
+          filterable
+          clearable
+          placeholder="按序列号搜索设备"
+          :options="devices.map(d => ({ label: `${d.serial_number} (${d.model || '未知型号'})`, value: d.serial_number }))"
+          style="width: 260px"
+        />
+        <n-input v-model:value="spiffeInput" placeholder="设备 SPIFFE ID（选择设备后自动填充）" style="width: 340px">
           <template #prefix><n-icon color="#86909C"><SearchOutline /></n-icon></template>
         </n-input>
         <n-button type="primary" :loading="assessing" @click="handleAssess">
@@ -147,18 +156,27 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, watch } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { NIcon, useMessage } from 'naive-ui'
 import {
   PulseOutline, HardwareChipOutline, AnalyticsOutline, SearchOutline,
   SchoolOutline, EyeOutline, BarChartOutline,
 } from '@vicons/ionicons5'
-import { behaviorApi } from '@/api'
-import * as echarts from 'echarts'
+import { behaviorApi, deviceApi, type Device } from '@/api'
+// PERF-05: echarts 按需引入（替代全量 import * as echarts，减少 1MB+ 包体）
+import * as echarts from 'echarts/core'
+import { BarChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+
+echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const message = useMessage()
 const stats = ref({ totalEvents: 0, devicesWithHistory: 0, devicesWithBaseline: 0 })
 const spiffeInput = ref('')
+// UX-03: 设备下拉选择器（替代手敲完整 spiffe:// URI）
+const devices = ref<Device[]>([])
+const selectedDevice = ref<string | null>(null)
 const assessment = ref<any>(null)
 const assessing = ref(false)
 const learningBaseline = ref(false)
@@ -166,6 +184,7 @@ const showBaselineModal = ref(false)
 const baselineData = ref<any>(null)
 const shapChartRef = ref<HTMLElement | null>(null)
 let shapChart: echarts.ECharts | null = null
+let resizeHandler: (() => void) | null = null
 
 async function loadStats() {
   try {
@@ -181,6 +200,26 @@ async function loadStats() {
     message.error(e.message)
   }
 }
+
+// UX-03: 加载设备列表供下拉选择
+async function loadDevices() {
+  try {
+    const res = await deviceApi.list(1, 200)
+    if (res.success && res.data) {
+      devices.value = res.data.items || []
+    }
+  } catch {
+    // 设备列表加载失败不阻塞页面
+  }
+}
+
+// UX-03: 选中设备后自动填充 SPIFFE ID
+watch(selectedDevice, (serial) => {
+  const dev = devices.value.find(d => d.serial_number === serial)
+  if (dev) {
+    spiffeInput.value = dev.spiffe_id
+  }
+})
 
 async function handleAssess() {
   if (!spiffeInput.value) {
@@ -261,7 +300,12 @@ function renderShapChart() {
       formatter: (params: any) => {
         const idx = params[0].dataIndex
         const c = contributions[idx]
-        return `<b>${c.feature}</b><br/>贡献度: ${(c.contribution || 0).toFixed(3)}<br/>当前值: ${c.value}<br/>基线值: ${c.baseline_value}`
+        // FE-06: 对插值文本做 HTML 转义，防止特征名包含特殊字符引发 DOM XSS
+        const esc = (s: any) =>
+          String(s ?? '').replace(/[&<>"']/g, (ch: string) =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string)
+          )
+        return `<b>${esc(c.feature)}</b><br/>贡献度: ${(c.contribution || 0).toFixed(3)}<br/>当前值: ${esc(c.value)}<br/>基线值: ${esc(c.baseline_value)}`
       },
     },
     grid: { left: '15%', right: '10%', top: '10%', bottom: '10%' },
@@ -283,9 +327,26 @@ function renderShapChart() {
   shapChart.setOption(option)
 }
 
-// 窗口 resize 时重绘图表
-window.addEventListener('resize', () => {
-  if (shapChart) shapChart.resize()
+// PERF-05: 窗口 resize 自适应，并在组件卸载时清理
+onMounted(() => {
+  loadStats()
+  loadDevices()
+  resizeHandler = () => {
+    if (shapChart) shapChart.resize()
+  }
+  window.addEventListener('resize', resizeHandler)
+})
+
+onUnmounted(() => {
+  // PERF-05: 卸载时释放图表实例与 resize 监听，避免 canvas 上下文残留
+  if (resizeHandler) {
+    window.removeEventListener('resize', resizeHandler)
+    resizeHandler = null
+  }
+  if (shapChart) {
+    shapChart.dispose()
+    shapChart = null
+  }
 })
 
 watch(() => assessment.value, () => {

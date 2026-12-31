@@ -215,20 +215,13 @@ async function handleChangePassword() {
   changingPwd.value = true
   try {
     const { default: api } = await import('@/api')
-    const user = localStorage.getItem('ztna_user') || 'admin'
-    // 通过用户名查找用户 ID
-    const res = await api.get<{ users: any[] }>('/users')
-    if (res.success && res.data) {
-      const userObj = res.data.users.find((u: any) => u.username === user)
-      if (userObj) {
-        await api.post(`/users/${userObj.id}/password`, {
-          old_password: pwdForm.value.old_password,
-          new_password: pwdForm.value.new_password,
-        })
-        message.success('密码修改成功')
-        showChangePwd.value = false
-      }
-    }
+    // FE-02: 使用专用接口修改自己的密码，身份直接取自 JWT，不再遍历用户列表
+    await api.post('/auth/me/password', {
+      old_password: pwdForm.value.old_password,
+      new_password: pwdForm.value.new_password,
+    })
+    message.success('密码修改成功')
+    showChangePwd.value = false
   } catch (e: any) {
     message.error('修改失败: ' + (e.message || '未知错误'))
   } finally {
@@ -256,25 +249,69 @@ const menuIcons: Record<string, Component> = {
   RegoPolicy: CodeSlashOutline,
 }
 
+// UX-01: 13 个平铺菜单收敛为 5 大业务分组，降低新用户学习成本
 const menuOptions: MenuOption[] = [
-  { label: '仪表盘', key: 'Dashboard', icon: renderIcon(GridOutline) },
-  { label: '设备管理', key: 'Devices', icon: renderIcon(HardwareChipOutline) },
-  { label: '证书管理', key: 'Certificates', icon: renderIcon(LockClosedOutline) },
-  { label: '策略管理', key: 'Policies', icon: renderIcon(ShieldCheckmarkOutline) },
-  { label: 'Rego 引擎', key: 'RegoPolicy', icon: renderIcon(CodeSlashOutline) },
-  { label: '策略审批', key: 'Approvals', icon: renderIcon(CheckmarkDoneOutline) },
-  { label: '告警中心', key: 'Alerts', icon: renderIcon(NotificationsOutline) },
-  { label: '行为检测', key: 'Behavior', icon: renderIcon(PulseOutline) },
-  { label: '模型管理', key: 'Models', icon: renderIcon(CubeOutline) },
-  { label: '数据面监控', key: 'Dataplane', icon: renderIcon(ServerOutline) },
-  { label: '安全审计', key: 'Audit', icon: renderIcon(DocumentTextOutline) },
-  { label: '用户管理', key: 'Users', icon: renderIcon(PeopleOutline) },
-  { label: '系统设置', key: 'Settings', icon: renderIcon(SettingsOutline) },
+  { label: '总览', key: 'Dashboard', icon: renderIcon(GridOutline) },
+  {
+    label: '资产与身份',
+    key: 'group-assets',
+    icon: renderIcon(HardwareChipOutline),
+    children: [
+      { label: '设备管理', key: 'Devices' },
+      { label: '证书管理', key: 'Certificates' },
+    ],
+  },
+  {
+    label: '访问控制',
+    key: 'group-access',
+    icon: renderIcon(ShieldCheckmarkOutline),
+    children: [
+      { label: '策略管理', key: 'Policies' },
+      { label: '策略审批', key: 'Approvals' },
+      { label: 'Rego 引擎', key: 'RegoPolicy' },
+    ],
+  },
+  {
+    label: '风险与审计',
+    key: 'group-risk',
+    icon: renderIcon(NotificationsOutline),
+    children: [
+      { label: '告警中心', key: 'Alerts' },
+      { label: '行为分析', key: 'Behavior' },
+      { label: '安全审计', key: 'Audit' },
+    ],
+  },
+  {
+    label: '系统',
+    key: 'group-system',
+    icon: renderIcon(SettingsOutline),
+    children: [
+      { label: '数据面监控', key: 'Dataplane' },
+      { label: '模型管理', key: 'Models' },
+      { label: '用户管理', key: 'Users', show: isRole('admin') },
+      { label: '系统设置', key: 'Settings' },
+    ],
+  },
 ]
+
+// FE-04: 按角色收敛菜单（auditor 不展示高危页面入口）
+function isRole(role: string) {
+  return localStorage.getItem('ztna_role') === role
+}
+
+// 展平菜单用于标题查找
+const flatMenuOptions = (() => {
+  const flat: MenuOption[] = []
+  for (const opt of menuOptions) {
+    flat.push(opt)
+    if (Array.isArray(opt.children)) flat.push(...(opt.children as MenuOption[]))
+  }
+  return flat
+})()
 
 const activeKey = computed(() => route.name as string)
 const currentPageTitle = computed(() => {
-  const option = menuOptions.find(o => o.key === activeKey.value)
+  const option = flatMenuOptions.find(o => o.key === activeKey.value)
   return option?.label as string || ''
 })
 const currentPageIcon = computed(() => {

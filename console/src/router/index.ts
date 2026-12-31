@@ -65,7 +65,7 @@ const routes: RouteRecordRaw[] = [
         path: 'users',
         name: 'Users',
         component: () => import('@/views/Users.vue'),
-        meta: { title: '用户管理' },
+        meta: { title: '用户管理', roles: ['admin'] },
       },
       {
         path: 'approvals',
@@ -100,23 +100,57 @@ const router = createRouter({
   routes,
 })
 
-// 路由守卫：未登录跳转到登录页
+// FE-04: 解析 JWT exp，判断令牌是否已过期
+function isTokenExpired(token: string): boolean {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1] || ''))
+    if (!payload.exp) return true
+    // 提前 60 秒判定过期
+    return payload.exp * 1000 <= Date.now() + 60_000
+  } catch {
+    return true
+  }
+}
+
+function clearAuth() {
+  localStorage.removeItem('ztna_token')
+  localStorage.removeItem('ztna_role')
+  localStorage.removeItem('ztna_user')
+}
+
+// 路由守卫：未登录 / 令牌过期跳转到登录页；FE-04: 按角色限制访问
 router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('ztna_token')
   // 公开页面直接放行
   if (to.meta.public) {
     // 已登录时访问登录页，跳转首页
-    if (token && to.name === 'Login') {
+    if (token && !isTokenExpired(token) && to.name === 'Login') {
       next('/dashboard')
     } else {
+      if (token && isTokenExpired(token)) clearAuth()
       next()
     }
     return
   }
-  // 未登录跳转登录页
+  // 未登录或令牌过期 → 登录页
   if (!token) {
     next('/login')
     return
+  }
+  if (isTokenExpired(token)) {
+    clearAuth()
+    next('/login')
+    return
+  }
+  // FE-04: 角色权限守卫（meta.roles）
+  const roles = to.meta.roles as string[] | undefined
+  if (roles && roles.length > 0) {
+    const role = localStorage.getItem('ztna_role')
+    if (!role || !roles.includes(role)) {
+      // 无权限时回落到仪表盘
+      next('/dashboard')
+      return
+    }
   }
   next()
 })

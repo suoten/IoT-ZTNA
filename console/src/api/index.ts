@@ -101,6 +101,10 @@ instance.interceptors.request.use(
 // 包装函数 get/post/put/delete 负责将类型断言为正确的 Promise<ApiResponse<T>>
 instance.interceptors.response.use(
   (response) => {
+    // FE-01: Blob 下载响应不解包（保留 headers 供提取文件名）
+    if (response.config.responseType === 'blob') {
+      return response
+    }
     const data = response.data as ApiResponse<unknown>
     if (data && data.success === false) {
       return Promise.reject(new Error(data.error?.message || 'Unknown error'))
@@ -146,6 +150,35 @@ async function del<T>(url: string, config?: any): Promise<ApiResponse<T>> {
 // 通用 API 对象，用于直接调用
 const api = { get, post, put, delete: del }
 export default api
+
+// FE-01: 带鉴权的文件下载（Axios 携带 Bearer Token → Blob → 触发保存）
+// 替代 <a href> 原生跳转（浏览器不带 Authorization 头导致必然 401）
+export async function downloadFile(url: string, fallbackFilename: string): Promise<void> {
+  const token = localStorage.getItem('ztna_token')
+  const response = await instance.get(url, {
+    responseType: 'blob',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    // 下载可能较慢，放宽超时
+    timeout: 120000,
+  })
+  // 从 Content-Disposition 提取文件名（若存在）
+  const cd = response.headers?.['content-disposition'] as string | undefined
+  let filename = fallbackFilename
+  if (cd) {
+    const m = cd.match(/filename="?([^";]+)"?/i)
+    if (m && m[1]) filename = m[1]
+  }
+  const blob = response.data as Blob
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  // 释放对象 URL，避免内存泄漏
+  URL.revokeObjectURL(objectUrl)
+}
 
 // === API 方法 ===
 
@@ -222,11 +255,12 @@ export const behaviorApi = {
 }
 
 export const caApi = {
-  downloadCert: () => '/ca/cert',
   regenerate: () => post<any>('/ca/regenerate'),
   backup: () => post<any>('/ca/backup'),
   listBackups: () => get<any[]>('/ca/backups'),
-  downloadBackupUrl: (filename: string) => `/ca/backups/${filename}`,
+  // FE-01: 改为带鉴权的 Blob 下载
+  downloadCert: () => downloadFile('/ca/cert', 'ca.crt'),
+  downloadBackup: (filename: string) => downloadFile(`/ca/backups/${filename}`, filename),
 }
 
 // === 策略审批 API ===
@@ -236,7 +270,8 @@ export const approvalApi = {
   listPending: () => get<any[]>('/approvals/pending'),
   get: (id: string) => get<any>(`/approvals/${id}`),
   submit: (data: any) => post<string>('/approvals', data),
-  review: (id: string, data: { approved: boolean; reviewed_by: string; comment: string }) =>
+  // SEC-11: 审批人由后端从 JWT 获取，前端不再传 reviewed_by
+  review: (id: string, data: { approved: boolean; comment: string }) =>
     post<any>(`/approvals/${id}/review`, data),
 }
 

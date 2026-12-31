@@ -83,11 +83,12 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { NCard, NStatistic, NSpace, NAlert, NTag, NGrid, NGi, NIcon, useMessage } from 'naive-ui'
+import { NCard, NStatistic, NSpace, NAlert, NTag, NGrid, NGi, NIcon, useMessage , useDialog } from 'naive-ui'
 import { RefreshOutline, TrashOutline } from '@vicons/ionicons5'
 import { dataplaneApi } from '@/api'
 
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const clearing = ref(false)
 const stats = ref<any>(null)
@@ -115,18 +116,25 @@ async function loadData() {
 }
 
 async function handleClearAll() {
-  const confirmed = window.confirm('确定要清除所有数据面规则吗？')
-  if (!confirmed) return
-  clearing.value = true
-  try {
-    await dataplaneApi.clearAll()
-    message.success('所有数据面规则已清除')
-    loadData()
-  } catch (e: any) {
-    message.error(e.message)
-  } finally {
-    clearing.value = false
-  }
+  // UX-05: 统一 Naive UI 危险操作确认弹窗
+  dialog.warning({
+    title: '清除所有数据面规则',
+    content: '即将清除数据面全部内存规则。清除后设备访问控制将退回默认策略，确认继续吗？',
+    positiveText: '确认清除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      clearing.value = true
+      try {
+        await dataplaneApi.clearAll()
+        message.success('所有数据面规则已清除')
+        loadData()
+      } catch (e: any) {
+        message.error(e.message)
+      } finally {
+        clearing.value = false
+      }
+    },
+  })
 }
 
 onMounted(loadData)

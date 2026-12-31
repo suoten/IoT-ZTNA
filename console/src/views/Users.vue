@@ -77,7 +77,7 @@
 
 <script setup lang="ts">
 import { ref, h, onMounted } from 'vue'
-import { NIcon, NButton, NTag, NSpace, useMessage, type DataTableColumns, type FormInst, type FormRules } from 'naive-ui'
+import { NIcon, NButton, NTag, NSpace, useMessage, type DataTableColumns, type FormInst, type FormRules , useDialog } from 'naive-ui'
 import {
   PersonAddOutline,
   CreateOutline,
@@ -96,6 +96,7 @@ interface User {
 }
 
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const users = ref<User[]>([])
 
@@ -329,26 +330,42 @@ async function handleResetPassword() {
 async function toggleUserStatus(row: User) {
   const newStatus = row.status === 'active' ? 'disabled' : 'active'
   const action = newStatus === 'disabled' ? '禁用' : '启用'
-  if (!window.confirm(`确定要${action}用户 "${row.username}" 吗？`)) return
-  try {
-    await api.put(`/users/${row.id}`, { status: newStatus })
-    message.success(`已${action}用户`)
-    await loadData()
-  } catch (e: any) {
-    message.error(`${action}失败: ` + e.message)
-  }
+  // UX-05: 统一确认弹窗
+  dialog.warning({
+    title: `${action}用户`,
+    content: `确定要${action}用户 "${row.username}" 吗？${newStatus === 'disabled' ? '禁用后该用户将无法登录。' : ''}`,
+    positiveText: '确认',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await api.put(`/users/${row.id}`, { status: newStatus })
+        message.success(`已${action}用户`)
+        await loadData()
+      } catch (e: any) {
+        message.error(`${action}失败: ` + e.message)
+      }
+    },
+  })
 }
 
 // === 删除用户 ===
 async function handleDelete(row: User) {
-  if (!window.confirm(`确定要删除用户 "${row.username}" 吗？此操作不可恢复！`)) return
-  try {
-    await api.delete(`/users/${row.id}`)
-    message.success('用户已删除')
-    await loadData()
-  } catch (e: any) {
-    message.error('删除失败: ' + e.message)
-  }
+  // UX-05: 统一确认弹窗（不可恢复操作）
+  dialog.error({
+    title: '删除用户',
+    content: `确定要删除用户 "${row.username}" 吗？此操作不可恢复！`,
+    positiveText: '确认删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await api.delete(`/users/${row.id}`)
+        message.success('用户已删除')
+        await loadData()
+      } catch (e: any) {
+        message.error('删除失败: ' + e.message)
+      }
+    },
+  })
 }
 
 // === 加载数据 ===

@@ -58,7 +58,7 @@
       <div class="login-footer">
         <span>IoT-ZTNA Gateway v1.0</span>
         <n-divider vertical />
-        <span>Apache-2.0</span>
+        <span>MIT</span>
       </div>
     </div>
   </div>

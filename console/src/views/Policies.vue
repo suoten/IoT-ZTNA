@@ -26,7 +26,7 @@
         <br />
         2. 点击「创建策略」自定义规则，支持 JSON 格式
         <br />
-        3. 策略创建后自动发布生效，可随时删除重新创建
+        3. 管理员创建的策略可直接发布生效；操作员提交的策略需在「策略审批」页审核通过后发布
       </div>
     </n-alert>
 
@@ -102,9 +102,6 @@
         <n-form-item label="名称">
           <n-input v-model:value="formData.name" placeholder="策略名称，如：生产环境综合策略" />
         </n-form-item>
-        <n-form-item label="创建者">
-          <n-input v-model:value="formData.created_by" placeholder="如: admin" />
-        </n-form-item>
         <n-form-item label="规则 (JSON)">
           <n-input v-model:value="formData.rules_json" type="textarea" :rows="15" placeholder="策略规则 JSON" />
         </n-form-item>
@@ -123,11 +120,12 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, h } from 'vue'
-import { NTag, NButton, NSpace, NIcon, NAlert, NCollapse, NCollapseItem, NText, useMessage } from 'naive-ui'
+import { NTag, NButton, NSpace, NIcon, NAlert, NCollapse, NCollapseItem, NText, useMessage , useDialog } from 'naive-ui'
 import { AddOutline, ShieldCheckmarkOutline, LibraryOutline } from '@vicons/ionicons5'
 import { policyApi, type Policy } from '@/api'
 
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const policies = ref<Policy[]>([])
 const showCreate = ref(false)
@@ -136,7 +134,6 @@ const creating = ref(false)
 
 const formData = ref({
   name: '',
-  created_by: 'admin',
   rules_json: '[]',
 })
 
@@ -192,7 +189,7 @@ const columns = [
 ]
 
 function openCreate() {
-  formData.value = { name: '', created_by: 'admin', rules_json: '[]' }
+  formData.value = { name: '', rules_json: '[]' }
   showCreate.value = true
 }
 
@@ -248,7 +245,6 @@ async function handleCreate() {
     const res = await policyApi.create({
       name: formData.value.name,
       rules,
-      created_by: formData.value.created_by,
     })
     if (res.success && res.data) {
       await policyApi.publish(res.data)
@@ -274,15 +270,22 @@ async function handlePublish(row: Policy) {
 }
 
 async function handleDelete(row: Policy) {
-  const confirmed = window.confirm(`确定要删除策略 "${row.name}" 吗？`)
-  if (!confirmed) return
-  try {
-    await policyApi.delete(row.id)
-    message.success('策略已删除')
-    loadData()
-  } catch (e: any) {
-    message.error(e.message)
-  }
+  // UX-05: 统一确认弹窗
+  dialog.warning({
+    title: '删除策略',
+    content: `确定要删除策略 "${row.name}" 吗？已发布的策略删除后将立即从内存引擎卸载。`,
+    positiveText: '确认删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await policyApi.delete(row.id)
+        message.success('策略已删除')
+        loadData()
+      } catch (e: any) {
+        message.error(e.message)
+      }
+    },
+  })
 }
 
 onMounted(() => {

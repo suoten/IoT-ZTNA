@@ -185,7 +185,7 @@
 
 <script setup lang="ts">
 import { ref, h, onMounted } from 'vue'
-import { NIcon, NTag, NButton, NSpace, NEmpty, NDataTable, NText, NAlert, useMessage } from 'naive-ui'
+import { NIcon, NTag, NButton, NSpace, NEmpty, NDataTable, NText, NAlert, useMessage , useDialog } from 'naive-ui'
 import api, { certApi, caApi } from '@/api'
 import {
   GlobeOutline, LockClosedOutline, ServerOutline, InformationCircleOutline,
@@ -194,6 +194,7 @@ import {
 } from '@vicons/ionicons5'
 
 const message = useMessage()
+const dialog = useDialog()
 const loadingCrl = ref(false)
 const showCrlModal = ref(false)
 const crlData = ref<any>(null)
@@ -255,13 +256,14 @@ async function loadBackups() {
   }
 }
 
-function handleDownloadBackup(filename: string) {
-  const link = document.createElement('a')
-  link.href = caApi.downloadBackupUrl(filename)
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
+async function handleDownloadBackup(filename: string) {
+  // FE-01: 改为带鉴权的 Blob 下载（<a href> 原生跳转不带 Authorization，必然 401）
+  try {
+    await caApi.downloadBackup(filename)
+    message.success('备份已开始下载')
+  } catch (e: any) {
+    message.error('下载备份失败: ' + (e.message || '未知错误'))
+  }
 }
 
 const crlColumns = [
@@ -272,22 +274,30 @@ const crlColumns = [
 ]
 
 function handleRegenCa() {
-  const confirmed = window.confirm('重新生成 Root CA 将使所有设备证书失效，确定继续吗？')
-  if (!confirmed) return
-  message.loading('正在重新生成 CA...')
-  api.post('/ca/regenerate').then(() => {
-    message.success('Root CA 已重新生成，请重启服务以应用更改')
-  }).catch((e: any) => {
-    message.error('重新生成 CA 失败: ' + e.message)
+  // UX-05: 极高危操作统一确认弹窗（重建 CA 导致全部设备证书失效）
+  dialog.error({
+    title: '重新生成 Root CA',
+    content: '重新生成 Root CA 将使所有已签发的设备证书全部失效，所有设备需重新注册接入。确定继续吗？',
+    positiveText: '确认重建',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      message.loading('正在重新生成 CA...')
+      api.post('/ca/regenerate').then(() => {
+        message.success('Root CA 已重新生成，请重启服务以应用更改')
+      }).catch((e: any) => {
+        message.error('重新生成 CA 失败: ' + e.message)
+      })
+    },
   })
 }
-function handleDownloadCa() {
-  const link = document.createElement('a')
-  link.href = '/api/v1/ca/cert'
-  link.download = 'ca.crt'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
+async function handleDownloadCa() {
+  // FE-01: 改为带鉴权的 Blob 下载
+  try {
+    await caApi.downloadCert()
+    message.success('CA 证书已开始下载')
+  } catch (e: any) {
+    message.error('下载 CA 证书失败: ' + (e.message || '未知错误'))
+  }
 }
 function handleBackup() {
   backing.value = true

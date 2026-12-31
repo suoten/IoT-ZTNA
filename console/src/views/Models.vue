@@ -74,9 +74,6 @@
         <n-form-item label="批次大小">
           <n-input-number v-model:value="trainForm.batch_size" :min="1" :max="256" placeholder="32" />
         </n-form-item>
-        <n-form-item label="创建者">
-          <n-input v-model:value="trainForm.created_by" placeholder="如: admin" />
-        </n-form-item>
         <n-form-item label="描述">
           <n-input v-model:value="trainForm.description" type="textarea" :rows="2" placeholder="模型描述" />
         </n-form-item>
@@ -92,7 +89,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, h } from 'vue'
-import { NTag, NButton, NSpace, NIcon, NCard, NDescriptions, NDescriptionsItem, NAlert, useMessage } from 'naive-ui'
+import { NTag, NButton, NSpace, NIcon, NCard, NDescriptions, NDescriptionsItem, NAlert, useMessage , useDialog } from 'naive-ui'
 import {
   SchoolOutline, CubeOutline, SparklesOutline,
   ArrowUndoOutline, DownloadOutline, TrashOutline
@@ -100,6 +97,7 @@ import {
 import { modelApi } from '@/api'
 
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const training = ref(false)
 const fineTuning = ref(false)
@@ -111,7 +109,6 @@ const trainForm = ref({
   epochs: 100,
   learning_rate: 0.001,
   batch_size: 32,
-  created_by: 'admin',
   description: '',
 })
 
@@ -189,7 +186,7 @@ async function handleTrain() {
 async function handleFineTune() {
   fineTuning.value = true
   try {
-    const res = await modelApi.fineTune({ created_by: 'admin' })
+    const res = await modelApi.fineTune({})
     if (res.success) {
       message.success(`微调完成! 损失: ${res.data.final_loss?.toFixed(6)}`)
       loadData()
@@ -225,11 +222,14 @@ async function handleExport(row: any) {
   try {
     const res = await modelApi.export(row.id)
     if (res.success) {
-      const blob = new Blob([atob(res.data.data)], { type: 'application/octet-stream' })
+      // FE-05: 先把 Base64 解码为 Uint8Array（直接传字符串会把多字节 UTF-8 字符截断导致乱码）
+      const bin = atob(res.data.data)
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+      const blob = new Blob([bytes], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `model-${row.version}.onnx.json`
+      a.download = `model-${row.version}.json-weights`
       a.click()
       URL.revokeObjectURL(url)
       message.success('模型已导出')
@@ -240,15 +240,22 @@ async function handleExport(row: any) {
 }
 
 async function handleDelete(row: any) {
-  const confirmed = window.confirm(`确定要删除模型版本 ${row.version} 吗？`)
-  if (!confirmed) return
-  try {
-    await modelApi.delete(row.id)
-    message.success('模型版本已删除')
-    loadData()
-  } catch (e: any) {
-    message.error(e.message)
-  }
+  // UX-05: 统一确认弹窗
+  dialog.warning({
+    title: '删除模型版本',
+    content: `确定要删除模型版本 ${row.version} 吗？删除后无法回滚到该版本。`,
+    positiveText: '确认删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await modelApi.delete(row.id)
+        message.success('模型版本已删除')
+        loadData()
+      } catch (e: any) {
+        message.error(e.message)
+      }
+    },
+  })
 }
 
 onMounted(loadData)

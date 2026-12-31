@@ -58,9 +58,6 @@
         </n-descriptions-item>
       </n-descriptions>
       <n-form :model="reviewForm" label-placement="top" style="margin-top: 16px">
-        <n-form-item label="审批人">
-          <n-input v-model:value="reviewForm.reviewed_by" placeholder="如: admin" />
-        </n-form-item>
         <n-form-item label="审批意见">
           <n-input v-model:value="reviewForm.comment" type="textarea" :rows="3" placeholder="审批意见（可选）" />
         </n-form-item>
@@ -79,9 +76,6 @@
           选择一条已有策略提交审批，审批通过后策略会自动发布生效。
         </n-alert>
         <n-form label-placement="left" label-width="80">
-          <n-form-item label="提交者">
-            <n-input v-model:value="submitForm.submitted_by" placeholder="如: admin" />
-          </n-form-item>
           <n-form-item label="选择策略">
             <n-select
               v-model:value="submitForm.policy_id"
@@ -126,13 +120,11 @@ const approvals = ref<any[]>([])
 const policies = ref<Policy[]>([])
 
 const reviewForm = ref({
-  reviewed_by: 'admin',
   comment: '',
 })
 
 const submitForm = ref({
   policy_id: '',
-  submitted_by: 'admin',
   rego_content: '',
 })
 
@@ -203,7 +195,7 @@ function onPolicySelect(policyId: string) {
 
 function openReview(row: any) {
   reviewTarget.value = row
-  reviewForm.value = { reviewed_by: 'admin', comment: '' }
+  reviewForm.value = { comment: '' }
   showReview.value = true
 }
 
@@ -213,7 +205,6 @@ async function handleReview(approved: boolean) {
   try {
     await approvalApi.review(reviewTarget.value.id, {
       approved,
-      reviewed_by: reviewForm.value.reviewed_by,
       comment: reviewForm.value.comment,
     })
     message.success(approved ? '策略已批准并发布' : '策略已被拒绝')
@@ -240,7 +231,6 @@ async function handleSubmit() {
       policy_id: policy.id,
       policy_name: policy.name,
       rego_content: policy.rego_content,
-      submitted_by: submitForm.value.submitted_by,
     })
     message.success('策略已提交审批，等待管理员审批')
     showSubmit.value = false

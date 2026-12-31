@@ -38,11 +38,12 @@
 
 <script setup lang="ts">
 import { ref, onMounted, h } from 'vue'
-import { NTag, NButton, NSpace, NIcon, NAlert, useMessage } from 'naive-ui'
+import { NTag, NButton, NSpace, NIcon, NAlert, useMessage , useDialog } from 'naive-ui'
 import { RefreshOutline, BanOutline, LockClosedOutline } from '@vicons/ionicons5'
 import { certApi, type Certificate } from '@/api'
 
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const certificates = ref<Certificate[]>([])
 const pagination = ref({ page: 1, pageSize: 20 })
@@ -129,15 +130,22 @@ async function handleRenew(row: Certificate) {
 }
 
 async function handleRevoke(row: Certificate) {
-  const confirmed = window.confirm(`确定要吊销证书 ${row.serial_number.substring(0, 8)}... 吗？此操作不可逆。`)
-  if (!confirmed) return
-  try {
-    await certApi.revoke(row.id)
-    message.success('证书已吊销')
-    loadData()
-  } catch (e: any) {
-    message.error(e.message)
-  }
+  // UX-05: 统一确认弹窗
+  dialog.warning({
+    title: '吊销证书',
+    content: `确定要吊销证书 ${row.serial_number.substring(0, 8)}... 吗？吊销后使用该证书的连接将立即失效，此操作不可逆。`,
+    positiveText: '确认吊销',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await certApi.revoke(row.id)
+        message.success('证书已吊销')
+        loadData()
+      } catch (e: any) {
+        message.error(e.message)
+      }
+    },
+  })
 }
 
 onMounted(loadData)

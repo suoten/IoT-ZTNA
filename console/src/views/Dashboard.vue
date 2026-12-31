@@ -24,6 +24,11 @@
       </n-space>
     </n-alert>
 
+    <!-- FE-03: 统计加载失败提示 -->
+    <n-alert v-if="statsError" type="warning" style="margin-bottom: 16px">
+      统计数据加载失败：无法连接指标接口。请检查网关服务是否正常运行。
+    </n-alert>
+
     <!-- 统计卡片 -->
     <n-grid :cols="4" :x-gap="16" :y-gap="16" responsive="screen" item-responsive>
       <n-grid-item span="4 m:2 l:1">
@@ -148,6 +153,11 @@ function dismissGuide() {
 const recentAlerts = ref<Alert[]>([])
 let ws: WebSocket | null = null
 let metricsTimer: number | null = null
+let reconnectTimer: number | null = null
+let isUnmounted = false
+
+// FE-03: 统计加载失败提示（不再静默 console.error）
+const statsError = ref(false)
 
 const deviceChartOption = computed(() => ({
   tooltip: { trigger: 'item' },
@@ -212,7 +222,10 @@ async function loadStats() {
     stats.value.devicesOnline = parseMetric('ztna_devices_online')
     stats.value.interceptions = parseMetric('ztna_interceptions_total')
     stats.value.alertsUnack = parseMetric('ztna_alerts_unacknowledged')
+    statsError.value = false
   } catch (e) {
+    // FE-03: 向用户展示故障提示，而非静默失败
+    statsError.value = true
     console.error('加载统计失败', e)
   }
 }
@@ -229,8 +242,12 @@ async function loadAlerts() {
 }
 
 function connectWs() {
+  // PERF-04: 组件卸载后不再重连（防僵尸 WebSocket 叠加）
+  if (isUnmounted) return
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  ws = new WebSocket(`${proto}://${window.location.host}/ws?channel=all`)
+  // /ws 认证（SEC-01 整改后端要求 token）
+  const token = localStorage.getItem('ztna_token') || ''
+  ws = new WebSocket(`${proto}://${window.location.host}/ws?channel=all&token=${encodeURIComponent(token)}`)
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data)
@@ -247,11 +264,14 @@ function connectWs() {
     }
   }
   ws.onclose = () => {
-    setTimeout(connectWs, 5000)
+    if (isUnmounted) return
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = window.setTimeout(connectWs, 5000)
   }
 }
 
 onMounted(() => {
+  isUnmounted = false
   loadStats()
   loadAlerts()
   connectWs()
@@ -259,7 +279,14 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  isUnmounted = true
+  // PERF-04: 彻底清理 WebSocket 与重连定时器
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
   ws?.close()
+  ws = null
   if (metricsTimer) clearInterval(metricsTimer)
 })
 </script>

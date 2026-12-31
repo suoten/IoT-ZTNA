@@ -76,11 +76,12 @@
 
 <script setup lang="ts">
 import { ref, onMounted, h } from 'vue'
-import { NTag, NButton, NSpace, NIcon, NAlert, useMessage } from 'naive-ui'
+import { NTag, NButton, NSpace, NIcon, NAlert, useMessage , useDialog } from 'naive-ui'
 import { AddOutline, SettingsOutline, BanOutline, ChevronForwardOutline, HardwareChipOutline } from '@vicons/ionicons5'
 import api, { deviceApi, type Device } from '@/api'
 
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const devices = ref<Device[]>([])
 const showRegister = ref(false)
@@ -204,15 +205,22 @@ async function handleMaintenance(row: Device) {
 }
 
 async function handleRevoke(row: Device) {
-  const confirmed = window.confirm(`确定要吊销设备 ${row.serial_number} 吗？此操作不可逆。`)
-  if (!confirmed) return
-  try {
-    await deviceApi.revoke(row.serial_number)
-    message.success('设备已吊销')
-    loadData()
-  } catch (e: any) {
-    message.error(e.message)
-  }
+  // UX-05: 统一确认弹窗，展示影响说明
+  dialog.warning({
+    title: '吊销设备',
+    content: `确定要吊销设备 ${row.serial_number} 吗？吊销后该设备全部证书将失效且无法连接，此操作不可逆。`,
+    positiveText: '确认吊销',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await deviceApi.revoke(row.serial_number)
+        message.success('设备已吊销')
+        loadData()
+      } catch (e: any) {
+        message.error(e.message)
+      }
+    },
+  })
 }
 
 onMounted(loadData)
