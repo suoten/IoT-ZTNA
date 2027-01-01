@@ -14,7 +14,8 @@ COPY console/ ./
 RUN npm run build
 
 # === 阶段 2: 编译 Rust 后端 ===
-FROM rust:1.85-bookworm AS backend-builder
+# 使用最新稳定版工具链（与 CI 一致），避免依赖 MSRV 高于固定旧版本
+FROM rust:1-bookworm AS backend-builder
 
 WORKDIR /build
 
@@ -48,14 +49,17 @@ COPY --from=backend-builder /build/target/release/iot-ztna-gateway /app/iot-ztna
 # 复制前端构建产物（网关内置静态文件服务，无需 Nginx）
 COPY --from=frontend-builder /build/console/dist /app/console/dist
 
+# 复制默认配置（生产环境建议通过卷挂载覆盖）
+COPY config/ /app/config/
+
 # 创建数据目录
 RUN mkdir -p /app/data /app/config /app/data/certs
 
 # 环境变量默认值（可通过 docker-compose.yml 或 -e 覆盖）
+# SEC-07: 不设置弱默认密码；未提供 ZTNA_ADMIN_PASS 时网关会生成 CSPRNG 随机口令并打印警示
 ENV ZTNA_STATIC_DIR=/app/console/dist \
     RUST_LOG=info \
     ZTNA_ADMIN_USER=admin \
-    ZTNA_ADMIN_PASS=admin123 \
     ZTNA_AUTH_ENABLED=true
 
 EXPOSE 9443
