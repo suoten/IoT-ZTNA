@@ -18,6 +18,8 @@ use std::sync::RwLock;
 
 /// eBPF 策略规则（内存映射，与 BPF Map 同步）
 #[derive(Debug, Clone)]
+// GAP-01: 当前为模拟模式，字段暂仅供未来真实 eBPF 落地时使用
+#[allow(dead_code)]
 struct EbpfRule {
     source_ip: IpAddr,
     target_port: u16,
@@ -43,6 +45,8 @@ impl From<EbpfAction> for i32 {
 }
 
 /// eBPF 执行器
+// GAP-01: 模拟模式下 table_name/map_fd/attached 暂不读取，保留供真实 eBPF 落地
+#[allow(dead_code)]
 pub struct EbpfExecutor {
     table_name: String,
     /// 策略规则（内存缓存，与 BPF Map 同步）
