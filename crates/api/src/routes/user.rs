@@ -769,7 +769,7 @@ mod tests {
         let mut salt_bytes = [0u8; 16];
         salt_bytes.copy_from_slice(&[1u8; 16]);
         let mut hasher = sha2::Sha256::new();
-        sha2::Digest::update(&mut hasher, &salt_bytes);
+        sha2::Digest::update(&mut hasher, salt_bytes);
         sha2::Digest::update(&mut hasher, b"test123");
         let mut hash = sha2::Digest::finalize(hasher).to_vec();
         for _ in 0..100 {

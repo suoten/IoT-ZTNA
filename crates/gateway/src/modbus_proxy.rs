@@ -125,7 +125,7 @@ async fn read_mbap_frame(
     }
     let length = u16::from_be_bytes([header[4], header[5]]) as usize;
     // PDU = length - 1 (unit id 已计入 length)
-    if length < 2 || length > 260 {
+    if !(2..=260).contains(&length) {
         anyhow::bail!("MBAP 长度字段非法: {}", length);
     }
     let mut pdu = vec![0u8; length - 1];
