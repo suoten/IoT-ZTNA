@@ -311,7 +311,7 @@ fn generate_training_data() -> Vec<iot_ztna_common::BehaviorEvent> {
     let spiffe = SpiffeId::parse("spiffe://iot-ztna.local/device/sensor-001").unwrap();
 
     for i in 0..500 {
-        let hour = (i % 24) as u32;
+        let hour = ((i % 24) as u32) as i64;
         let event = BehaviorEvent {
             spiffe_id: spiffe.clone(),
             protocol: if i % 3 == 0 { "modbus".to_string() } else { "mqtt".to_string() },
@@ -319,7 +319,7 @@ fn generate_training_data() -> Vec<iot_ztna_common::BehaviorEvent> {
             target: format!("10.0.0.{}:502", (i % 10) + 1),
             function_code: Some(((i % 4) + 1) as u8),
             data_size: Some(256 + (i % 100) * 10),
-            timestamp: Utc::now() - chrono::Duration::seconds(i as i64),
+            timestamp: Utc::now() - chrono::Duration::hours(hour) - chrono::Duration::seconds(i as i64 % 3600),
         };
         events.push(event);
     }

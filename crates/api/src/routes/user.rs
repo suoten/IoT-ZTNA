@@ -133,7 +133,6 @@ fn verify_ring_pbkdf2(password: &str, stored: &str) -> bool {
         Err(_) => return false,
     };
 
-    let out = [0u8; 32];
     match pbkdf2::verify(
         pbkdf2::PBKDF2_HMAC_SHA256,
         std::num::NonZeroU32::new(iterations).unwrap_or_else(|| {
