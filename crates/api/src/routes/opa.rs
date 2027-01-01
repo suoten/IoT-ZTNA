@@ -91,7 +91,7 @@ pub async fn pack_bundle(
         serialized.len(),
     )?;
 
-    let _ = state.db.audit(
+    state.db.audit(
         user.username(),
         "pack_bundle",
         &bundle.revision,
