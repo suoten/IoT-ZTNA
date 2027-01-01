@@ -447,7 +447,7 @@ pub async fn update_user(
                     if admin_count == 0 {
                         return Err(iot_ztna_common::Error::Config(
                             "不能降级或禁用最后一个管理员账户".to_string(),
-                        ).into());
+                        ));
                     }
                 }
             }
@@ -515,7 +515,7 @@ pub async fn delete_user(
             if admin_count == 0 {
                 return Err(iot_ztna_common::Error::Config(
                     "不能删除最后一个管理员账户".to_string(),
-                ).into());
+                ));
             }
         }
 
@@ -598,7 +598,7 @@ pub async fn do_change_password(
             .map_err(|_| iot_ztna_common::Error::Auth("用户不存在".to_string()))?;
 
         if !verify_password(&old_password, &stored_hash) {
-            return Err(iot_ztna_common::Error::Auth("旧密码不正确".to_string()).into());
+            return Err(iot_ztna_common::Error::Auth("旧密码不正确".to_string()));
         }
 
         let new_hash = hash_password(&new_password)
