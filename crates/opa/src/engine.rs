@@ -14,7 +14,6 @@
 use iot_ztna_common::{Error, PolicyDecision, PolicyRequest, PolicyResponse, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use uuid::Uuid;
 

@@ -386,7 +386,7 @@ impl AutoencoderEngine {
 
         // 剩余维度用扩展统计填充
         for i in 100..128 {
-            features[i] = if n > 0.0 { features[(i % 100)] * 0.1 } else { 0.0 };
+            features[i] = if n > 0.0 { features[i % 100] * 0.1 } else { 0.0 };
         }
 
         features
