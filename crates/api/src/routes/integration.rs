@@ -46,7 +46,7 @@ pub async fn receive_device_event(
         "device_event",
         &event.spiffe_id,
         &event.event_type,
-        serde_json::json!({"event_type": event.event_type}),
+        serde_json::json!({"event_type": event.event_type, "reported_at": event.timestamp}),
         "",
     )?;
 
