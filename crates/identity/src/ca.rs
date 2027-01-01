@@ -156,15 +156,15 @@ impl CertificateAuthority {
                 .mode(0o700)
                 .recursive(true)
                 .create(dir)
-                .map_err(|e| Error::Io(e))?;
+                .map_err(Error::Io)?;
         }
         #[cfg(not(unix))]
         {
-            std::fs::create_dir_all(dir).map_err(|e| Error::Io(e))?;
+            std::fs::create_dir_all(dir).map_err(Error::Io)?;
         }
 
         // 证书公钥可 0644
-        std::fs::write(dir.join("ca.crt"), &self.root_cert_pem).map_err(|e| Error::Io(e))?;
+        std::fs::write(dir.join("ca.crt"), &self.root_cert_pem).map_err(Error::Io)?;
 
         // 私钥必须 0600
         #[cfg(unix)]
@@ -177,11 +177,11 @@ impl CertificateAuthority {
                 .mode(0o600)
                 .open(dir.join("ca.key"))
                 .and_then(|mut f| std::io::Write::write_all(&mut f, self.root_key_pem.as_bytes()))
-                .map_err(|e| Error::Io(e))?;
+                .map_err(Error::Io)?;
         }
         #[cfg(not(unix))]
         {
-            std::fs::write(dir.join("ca.key"), &self.root_key_pem).map_err(|e| Error::Io(e))?;
+            std::fs::write(dir.join("ca.key"), &self.root_key_pem).map_err(Error::Io)?;
         }
         Ok(())
     }

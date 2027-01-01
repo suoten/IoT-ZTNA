@@ -78,10 +78,10 @@ pub async fn pack_bundle(
     let bundle_path = format!("{}/{}.json", state.bundle_manager.storage_dir(), bundle.revision);
     if let Some(parent) = std::path::Path::new(&bundle_path).parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| iot_ztna_common::Error::Io(e))?;
+            .map_err(iot_ztna_common::Error::Io)?;
     }
     std::fs::write(&bundle_path, &serialized)
-        .map_err(|e| iot_ztna_common::Error::Io(e))?;
+        .map_err(iot_ztna_common::Error::Io)?;
 
     // 存储到数据库
     state.db.insert_opa_bundle(
@@ -172,7 +172,7 @@ pub async fn sync_bundle(
     let revision = match latest {
         Some(path) => {
             let data = std::fs::read(&path)
-                .map_err(|e| iot_ztna_common::Error::Io(e))?;
+                .map_err(iot_ztna_common::Error::Io)?;
             let bundle = state.bundle_manager.deserialize(&data)?;
             state.bundle_manager.hot_load(&bundle)?;
             bundle.revision
