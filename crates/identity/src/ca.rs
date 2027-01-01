@@ -151,7 +151,7 @@ impl CertificateAuthority {
     pub fn save_to_dir(&self, dir: &std::path::Path) -> Result<()> {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new()
                 .mode(0o700)
                 .recursive(true)

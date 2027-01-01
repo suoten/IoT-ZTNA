@@ -73,11 +73,10 @@ pub struct PolicyEngine {
 
 impl PolicyEngine {
     pub fn new(db: Database) -> Self {
-        let engine = Self {
+        Self {
             db,
             rules: Arc::new(RwLock::new(Vec::new())),
-        };
-        engine
+        }
     }
 
     /// 从数据库加载已发布策略
