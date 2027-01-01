@@ -615,6 +615,7 @@ pub async fn do_change_password(
     })
     .await
     .map_err(|e| AppError::from(iot_ztna_common::Error::Internal(format!("修改密码任务失败: {}", e))))?
+    .map_err(AppError::from)
 }
 
 /// 按路径参数解析用户名（兼容传 id 或 username）

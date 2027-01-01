@@ -77,7 +77,8 @@ pub async fn pack_bundle(
     // BUG-11: Bundle 实际落盘 data/bundles/{revision}.json，供热加载按 revision 精确回放
     let bundle_path = format!("{}/{}.json", state.bundle_manager.storage_dir(), bundle.revision);
     if let Some(parent) = std::path::Path::new(&bundle_path).parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| iot_ztna_common::Error::Io(e))?;
     }
     std::fs::write(&bundle_path, &serialized)
         .map_err(|e| iot_ztna_common::Error::Io(e))?;
