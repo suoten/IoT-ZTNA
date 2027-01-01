@@ -339,7 +339,7 @@ async fn main() -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("加载 TLS 证书失败: {}", e))?;
         let sock_addr: SocketAddr = addr.parse().expect("监听地址非法");
         axum_server::bind_rustls(sock_addr, tls_config)
-            .serve(create_router(state.clone()))
+            .serve(create_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>())
             .with_graceful_shutdown(shutdown)
             .await
             .map_err(|e| anyhow::anyhow!("HTTPS 服务错误: {}", e))?;

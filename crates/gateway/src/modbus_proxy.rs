@@ -216,7 +216,7 @@ async fn handle_modbus_connection(
     .await?;
 
     let (mut client_rx, client_tx) = client_stream.into_split();
-    let (mut backend_rx, backend_tx) = backend_stream.into_split();
+    let (mut backend_rx, mut backend_tx) = backend_stream.into_split();
     let client_tx = Arc::new(Mutex::new(client_tx));
 
     let allowed_fc = config.allowed_function_codes.clone();
