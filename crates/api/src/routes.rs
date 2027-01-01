@@ -21,8 +21,11 @@ pub use crate::error::AppResult;
 
 use axum::{
     Router,
+    response::Response,
     routing::{get, post},
     extract::State,
+    http::{header::HeaderValue, Request},
+    middleware::Next,
     Json,
 };
 use tower_http::cors::CorsLayer;
@@ -348,20 +351,21 @@ pub fn create_router(state: AppState) -> Router {
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(index_file));
 
-    // SEC-09: 基础安全响应头
-    let security_headers = axum::middleware::map_response(|mut res: axum::response::Response| {
+    // SEC-09: 基础安全响应头（from_fn 形式，避免 map_response 的泛型推断问题）
+    async fn security_headers_middleware(req: Request<axum::body::Body>, next: Next) -> Response {
+        let mut res = next.run(req).await;
         let h = res.headers_mut();
-        h.insert("x-content-type-options", axum::http::HeaderValue::from_static("nosniff"));
-        h.insert("x-frame-options", axum::http::HeaderValue::from_static("DENY"));
-        h.insert("referrer-policy", axum::http::HeaderValue::from_static("no-referrer"));
+        h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+        h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+        h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
         res
-    });
+    }
 
     Router::new()
         .route("/ws", get(crate::ws::ws_handler))
         .nest("/api/v1", api_v1)
         .fallback_service(serve_dir)
-        .layer(security_headers)
+        .layer(axum::middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .layer(axum::middleware::from_fn_with_state(
