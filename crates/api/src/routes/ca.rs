@@ -174,7 +174,7 @@ pub async fn list_backups(State(_state): State<AppState>, user: AuthUser) -> App
 
 /// 下载备份文件（PERF-07: 严格文件名白名单 + 流式响应）
 pub async fn download_backup(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     user: AuthUser,
     axum::extract::Path(filename): axum::extract::Path<String>,
 ) -> Response {
