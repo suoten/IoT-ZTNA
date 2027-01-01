@@ -287,8 +287,8 @@ impl AutoencoderEngine {
                 _ => {}
             }
         }
-        for i in 0..4 {
-            features[i] /= n;
+        for f in &mut features[0..4] {
+            *f /= n;
         }
 
         // 2. 操作分布 (4-7)
@@ -301,8 +301,8 @@ impl AutoencoderEngine {
                 _ => {}
             }
         }
-        for i in 4..8 {
-            features[i] /= n;
+        for f in &mut features[4..8] {
+            *f /= n;
         }
 
         // 3. 时间特征 sin/cos (8-9)
