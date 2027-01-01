@@ -760,7 +760,7 @@ mod tests {
         assert!(stored.starts_with("pbkdf2-sha256$310000$"));
         assert!(verify_password("s3cret-pass", &stored));
         assert!(!verify_password("wrong-pass", &stored));
-        assert!(needs_hash_upgrade(&stored) == false);
+        assert!(!needs_hash_upgrade(&stored));
     }
 
     #[test]

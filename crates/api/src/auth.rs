@@ -49,7 +49,7 @@ pub enum Role {
 }
 
 impl Role {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "admin" => Some(Self::Admin),
             "operator" => Some(Self::Operator),
@@ -81,7 +81,7 @@ pub struct AuthUser(pub Claims);
 impl AuthUser {
     /// 解析角色（未知角色按 auditor 处理）
     pub fn role(&self) -> Role {
-        Role::from_str(&self.0.role).unwrap_or(Role::Auditor)
+        Role::parse(&self.0.role).unwrap_or(Role::Auditor)
     }
 
     pub fn username(&self) -> &str {
@@ -219,7 +219,7 @@ impl AuthConfig {
         }
 
         // 校验角色合法（防止伪造未知角色）
-        if Role::from_str(&claims.role).is_none() {
+        if Role::parse(&claims.role).is_none() {
             return Err("JWT 角色无效".to_string());
         }
 
