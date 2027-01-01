@@ -61,7 +61,8 @@ fn login_attempts() -> LoginAttemptMap {
 
 /// 检查客户端是否处于登录锁定状态
 fn check_login_lock(key: &str) -> Result<(), iot_ztna_common::Error> {
-    let mut map = login_attempts().lock().unwrap_or_else(|e| e.into_inner());
+    let attempts = login_attempts();
+    let mut map = attempts.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let window = Duration::from_secs(LOGIN_WINDOW_SECS + LOGIN_LOCKOUT_SECS);
 
@@ -85,7 +86,8 @@ fn check_login_lock(key: &str) -> Result<(), iot_ztna_common::Error> {
 
 /// 记录一次登录失败
 fn record_login_failure(key: &str) {
-    let mut map = login_attempts().lock().unwrap_or_else(|e| e.into_inner());
+    let attempts = login_attempts();
+    let mut map = attempts.lock().unwrap_or_else(|e| e.into_inner());
     let attempts = map.entry(key.to_string()).or_default();
     attempts.push(Instant::now());
     attempts.retain(|t| t.elapsed() < Duration::from_secs(LOGIN_WINDOW_SECS));
@@ -93,7 +95,8 @@ fn record_login_failure(key: &str) {
 
 /// 清除客户端失败记录（登录成功后）
 fn clear_login_failures(key: &str) {
-    let mut map = login_attempts().lock().unwrap_or_else(|e| e.into_inner());
+    let attempts = login_attempts();
+    let mut map = attempts.lock().unwrap_or_else(|e| e.into_inner());
     map.remove(key);
 }
 
