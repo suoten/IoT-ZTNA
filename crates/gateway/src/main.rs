@@ -330,7 +330,6 @@ async fn main() -> anyhow::Result<()> {
 
     // SEC-05: 管理 TLS 服务
     let tls_ready = prepare_gateway_tls(&ca, &config).await;
-    let shutdown = graceful_shutdown();
 
     if let Some(tls) = tls_ready {
         tracing::info!("HTTPS(TLS) 服务监听: https://{}", addr);
@@ -338,9 +337,16 @@ async fn main() -> anyhow::Result<()> {
             .await
             .map_err(|e| anyhow::anyhow!("加载 TLS 证书失败: {}", e))?;
         let sock_addr: SocketAddr = addr.parse().expect("监听地址非法");
+        // DEP-06: axum-server 通过 Handle 实现优雅停机
+        let handle = axum_server::Handle::new();
+        let shutdown_handle = handle.clone();
+        tokio::spawn(async move {
+            graceful_shutdown().await;
+            shutdown_handle.graceful_shutdown(None);
+        });
         axum_server::bind_rustls(sock_addr, tls_config)
+            .handle(handle)
             .serve(create_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>())
-            .with_graceful_shutdown(shutdown)
             .await
             .map_err(|e| anyhow::anyhow!("HTTPS 服务错误: {}", e))?;
     } else {
@@ -356,7 +362,7 @@ async fn main() -> anyhow::Result<()> {
             listener,
             create_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(shutdown)
+        .with_graceful_shutdown(graceful_shutdown())
         .await
         .map_err(|e| anyhow::anyhow!("HTTP 服务错误: {}", e))?;
     }
