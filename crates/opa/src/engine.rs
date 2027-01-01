@@ -53,7 +53,7 @@ impl RegoEngine {
     pub fn load_rules(&self, rules: Vec<RegoRule>) -> Result<()> {
         // 按优先级降序排列
         let mut sorted = rules;
-        sorted.sort_by(|a, b| b.priority.cmp(&a.priority));
+        sorted.sort_by_key(|r| std::cmp::Reverse(r.priority));
 
         let mut guard = self.rules.write().map_err(|e| {
             Error::Internal(format!("获取规则写锁失败: {}", e))

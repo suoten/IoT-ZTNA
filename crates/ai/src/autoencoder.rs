@@ -593,11 +593,11 @@ impl AutoencoderEngine {
         ).unwrap_or(serde_json::Value::Null);
 
         let mut ops_vec: Vec<(String, u32)> = operations.into_iter().collect();
-        ops_vec.sort_by(|a, b| b.1.cmp(&a.1));
+        ops_vec.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
         let common_operations = ops_vec.iter().take(5).map(|(k, _)| k.clone()).collect();
 
         let mut targets_vec: Vec<(String, u32)> = targets.into_iter().collect();
-        targets_vec.sort_by(|a, b| b.1.cmp(&a.1));
+        targets_vec.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
         let common_targets = targets_vec.iter().take(5).map(|(k, _)| k.clone()).collect();
 
         let active_hours = if hours.is_empty() {

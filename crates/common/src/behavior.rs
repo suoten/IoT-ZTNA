@@ -269,11 +269,11 @@ impl BehaviorEngine {
 
         // 取 Top-5 常用操作和目标
         let mut ops_vec: Vec<(String, u32)> = operations.into_iter().collect();
-        ops_vec.sort_by(|a, b| b.1.cmp(&a.1));
+        ops_vec.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
         let common_operations = ops_vec.iter().take(5).map(|(k, _)| k.clone()).collect();
 
         let mut targets_vec: Vec<(String, u32)> = targets.into_iter().collect();
-        targets_vec.sort_by(|a, b| b.1.cmp(&a.1));
+        targets_vec.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
         let common_targets = targets_vec.iter().take(5).map(|(k, _)| k.clone()).collect();
 
         // 计算活跃时间段

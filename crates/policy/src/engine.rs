@@ -99,7 +99,7 @@ impl PolicyEngine {
         }
 
         // 按优先级降序排列
-        all_rules.sort_by(|a, b| b.priority.cmp(&a.priority));
+        all_rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
 
         let rule_count = all_rules.len();
         let mut rules_lock = self.rules.write().map_err(|e| {
@@ -182,7 +182,7 @@ impl PolicyEngine {
     ) -> Result<PolicyResponse> {
         // dry-run 复制并按优先级降序
         let mut sorted: Vec<&PolicyRule> = rules.iter().collect();
-        sorted.sort_by(|a, b| b.priority.cmp(&a.priority));
+        sorted.sort_by_key(|r| std::cmp::Reverse(r.priority));
 
         let mut matched_rules = Vec::new();
         let now = Utc::now();
