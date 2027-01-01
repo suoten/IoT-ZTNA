@@ -30,7 +30,7 @@
 pub mod ebpf;
 pub mod nftables;
 
-use iot_ztna_common::{Result, PolicyDecision};
+use iot_ztna_common::Result;
 use std::net::IpAddr;
 use std::sync::Arc;
 use async_trait::async_trait;

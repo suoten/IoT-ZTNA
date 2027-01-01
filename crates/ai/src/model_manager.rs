@@ -24,7 +24,6 @@ use chrono::{DateTime, Utc};
 use iot_ztna_common::{Error, Result};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 /// 模型版本状态
