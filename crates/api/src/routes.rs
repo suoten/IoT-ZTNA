@@ -349,7 +349,7 @@ pub fn create_router(state: AppState) -> Router {
 
     // 前端静态文件服务（SPA fallback: 找不到文件时返回 index.html）
     let static_dir = std::env::var("ZTNA_STATIC_DIR").unwrap_or_else(|_| "console/dist".to_string());
-    let index_file = format!("{}/index.html", &static_dir);
+    let index_file = format!("{}/index.html", static_dir);
     let serve_dir = ServeDir::new(&static_dir)
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(index_file));

@@ -128,9 +128,8 @@ async fn handle_ws(socket: WebSocket, state: AppState, channel: String) {
     // 接收消息（主要是客户端的 pong/subscribe）
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = receiver.next().await {
-            match msg {
-                Message::Close(_) => break,
-                _ => {}
+            if let Message::Close(_) = msg {
+                break;
             }
         }
     });
