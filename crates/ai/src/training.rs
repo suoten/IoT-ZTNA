@@ -94,12 +94,12 @@ impl ModelTrainer {
 
         let train_features: Vec<Vec<f64>> = train_data
             .chunks(config.batch_size)
-            .map(|chunk| AutoencoderEngine::extract_features(chunk))
+            .map(AutoencoderEngine::extract_features)
             .collect();
 
         let calib_features: Vec<Vec<f64>> = calib_data
             .chunks(config.batch_size)
-            .map(|chunk| AutoencoderEngine::extract_features(chunk))
+            .map(AutoencoderEngine::extract_features)
             .collect();
 
         let mut model = AutoencoderModel::new_default();

@@ -261,6 +261,7 @@ impl ModelManager {
     }
 
     /// 注册新模型版本
+    #[allow(clippy::too_many_arguments)]
     pub fn register_version(
         &self,
         version: &str,
