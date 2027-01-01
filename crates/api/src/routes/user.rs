@@ -11,6 +11,7 @@ use axum::extract::{Path, State};
 use axum::Json;
 use iot_ztna_common::ApiResponse;
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 
 /// PBKDF2 迭代次数（OWASP 2024 推荐 SHA-256 >= 600k，边缘设备取 310k 平衡值）
 pub const PBKDF2_ITERATIONS: u32 = 310_000;
