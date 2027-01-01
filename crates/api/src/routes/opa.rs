@@ -141,7 +141,7 @@ pub async fn hot_load_bundle(
     // hot_load 内部会校验 SHA-256 校验和，失败即报错（不覆盖内存策略）
     state.bundle_manager.hot_load(&bundle)?;
 
-    let _ = state.db.audit(
+    state.db.audit(
         user.username(),
         "hot_load_bundle",
         &revision,
@@ -186,7 +186,7 @@ pub async fn sync_bundle(
         }
     };
 
-    let _ = state.db.audit(
+    state.db.audit(
         user.username(),
         "sync_bundle",
         &revision,
