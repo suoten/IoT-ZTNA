@@ -76,7 +76,7 @@ pub async fn update_policy(
 
     // 更新策略内容
     let new_rego = serde_json::to_string_pretty(&req.rules)
-        .map_err(|e| iot_ztna_common::Error::Serde(e))?;
+        .map_err(iot_ztna_common::Error::Serde)?;
     state.db.update_policy_content(&id, &new_rego, user.username())?;
 
     // 重新加载策略
