@@ -341,8 +341,8 @@ impl AutoencoderEngine {
             let idx = (hash % 32) as usize;
             features[42 + idx] += 1.0;
         }
-        for i in 42..74 {
-            features[i] /= n;
+        for f in &mut features[42..74] {
+            *f /= n;
         }
 
         // 7. 功能码分布 (74-89)
@@ -352,8 +352,8 @@ impl AutoencoderEngine {
                 features[idx] += 1.0;
             }
         }
-        for i in 74..90 {
-            features[i] /= n;
+        for f in &mut features[74..90] {
+            *f /= n;
         }
 
         // 8. 统计特征 (90-127)
@@ -385,9 +385,10 @@ impl AutoencoderEngine {
         features[99] = unique_ops.len() as f64;
 
         // 剩余维度用扩展统计填充
-        for i in 100..128 {
-            features[i] = if n > 0.0 { features[i % 100] * 0.1 } else { 0.0 };
-        }
+        let mirrored: Vec<f64> = (100..128)
+            .map(|i| if n > 0.0 { features[i % 100] * 0.1 } else { 0.0 })
+            .collect();
+        features[100..128].copy_from_slice(&mirrored);
 
         features
     }
