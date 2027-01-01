@@ -134,7 +134,7 @@ pub async fn backup_database(
 }
 
 /// 列出所有备份文件
-pub async fn list_backups(State(state): State<AppState>, user: AuthUser) -> AppResult<Vec<serde_json::Value>> {
+pub async fn list_backups(State(_state): State<AppState>, user: AuthUser) -> AppResult<Vec<serde_json::Value>> {
     user.require_admin()?;
     let backup_dir = "data/backups";
     let mut backups: Vec<serde_json::Value> = vec![];

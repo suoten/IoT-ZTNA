@@ -14,7 +14,6 @@ use axum::{
 };
 use iot_ztna_common::ApiResponse;
 use iot_ztna_ai::{
-    autoencoder::AutoencoderModel,
     model_manager::ModelVersion,
     training::{ModelTrainer, TrainingConfig},
 };
