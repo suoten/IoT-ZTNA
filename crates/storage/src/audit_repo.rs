@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 /// BUG-08: 统一的哈希链字段编码（长度前缀，防拼接碰撞）并涵盖 ip_address
 ///
 /// 哈希输入: SHA256(prev || len(ts)+ts || len(actor)+actor || ... )
+// 审计链哈希必须覆盖全部 8 个字段，聚合为结构体反而降低可读性
+#[allow(clippy::too_many_arguments)]
 fn compute_audit_hash(
     prev_hash: &str,
     timestamp: &str,

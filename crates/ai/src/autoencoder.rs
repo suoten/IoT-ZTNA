@@ -179,7 +179,7 @@ impl AutoencoderModel {
             .enumerate()
         {
             let mut new_activation = Vec::with_capacity(biases.len());
-            for (neuron_idx, (w, b)) in weights.iter().zip(biases.iter()).enumerate() {
+            for (w, b) in weights.iter().zip(biases.iter()) {
                 let z: f64 = w
                     .iter()
                     .zip(activation.iter())
