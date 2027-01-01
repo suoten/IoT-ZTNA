@@ -33,17 +33,17 @@ fn validate_train_params(epochs: usize, batch_size: usize, learning_rate: f64) -
     if epochs == 0 || epochs > MAX_EPOCHS {
         return Err(iot_ztna_common::Error::Config(format!(
             "epochs 必须在 1..={} 之间", MAX_EPOCHS
-        )).into());
+        )));
     }
     if batch_size == 0 || batch_size > MAX_BATCH_SIZE {
         return Err(iot_ztna_common::Error::Config(format!(
             "batch_size 必须在 1..={} 之间", MAX_BATCH_SIZE
-        )).into());
+        )));
     }
     if learning_rate <= 0.0 || learning_rate > MAX_LEARNING_RATE {
         return Err(iot_ztna_common::Error::Config(format!(
             "learning_rate 必须在 (0, {}] 之间", MAX_LEARNING_RATE
-        )).into());
+        )));
     }
     Ok(())
 }

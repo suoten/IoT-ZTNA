@@ -627,7 +627,7 @@ fn lookup_username(state: &AppState, id_or_name: &str) -> Result<String, AppErro
             |row| row.get(0),
         )
         .ok();
-    Ok(row.or_else(|| {
+    row.or_else(|| {
         conn.query_row(
             "SELECT username FROM users WHERE username = ?1",
             rusqlite::params![id_or_name],
@@ -635,7 +635,7 @@ fn lookup_username(state: &AppState, id_or_name: &str) -> Result<String, AppErro
         )
         .ok()
     })
-    .ok_or_else(|| AppError::from(iot_ztna_common::Error::Config(format!("用户不存在: {}", id_or_name))))?)
+    .ok_or_else(|| AppError::from(iot_ztna_common::Error::Config(format!("用户不存在: {}", id_or_name))))
 }
 
 /// 管理员重置用户密码（仅管理员，SEC-02/11）
