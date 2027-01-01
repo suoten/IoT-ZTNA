@@ -8,6 +8,9 @@ use iot_ztna_common::{Error, Result};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+/// 活跃 OPA Bundle 摘要：(id, revision, content_hash, size_bytes, synced_at)
+pub type ActiveBundleInfo = (String, String, String, usize, DateTime<Utc>);
+
 /// 模型版本记录
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelVersionRecord {
@@ -25,7 +28,8 @@ pub struct ModelVersionRecord {
 }
 
 impl Database {
-    /// 插入模型版本
+    /// 插入模型版本（参数对应 models 表全部列）
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_model_version(
         &self,
         id: &str,
@@ -159,7 +163,7 @@ impl Database {
     }
 
     /// 获取活跃 OPA Bundle
-    pub fn get_active_opa_bundle(&self) -> Result<Option<(String, String, String, usize, DateTime<Utc>)>> {
+    pub fn get_active_opa_bundle(&self) -> Result<Option<ActiveBundleInfo>> {
         let conn = self.conn()?;
         let bundle = conn
             .query_row(
