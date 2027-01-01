@@ -217,12 +217,12 @@ fn verify_legacy_sha256(password: &str, stored: &str) -> bool {
 /// PBKDF2-HMAC-SHA256 手动实现（仅用于旧格式兼容验证）
 fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: usize, output: &mut [u8]) {
     let block_size = 32; // SHA256 输出大小
-    let mut block_index = 1u32;
 
-    for chunk in output.chunks_mut(block_size) {
-        // U1 = HMAC-SHA256(password, salt || INT(block_index))
+    for (block_index, chunk) in output.chunks_mut(block_size).enumerate() {
+        // U1 = HMAC-SHA256(password, salt || INT(block_index + 1))
+        let msg_index = (block_index + 1) as u32;
         let mut msg = salt.to_vec();
-        msg.extend_from_slice(&block_index.to_be_bytes());
+        msg.extend_from_slice(&msg_index.to_be_bytes());
 
         let mut u = hmac_sha256(password, &msg);
         let mut result = u.clone();
@@ -236,7 +236,6 @@ fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: usize, output: &
 
         let copy_len = chunk.len().min(result.len());
         chunk[..copy_len].copy_from_slice(&result[..copy_len]);
-        block_index += 1;
     }
 }
 
@@ -265,7 +264,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
 
     let mut outer = sha2::Sha256::new();
     outer.update(&opad);
-    outer.update(&inner_hash);
+    outer.update(inner_hash);
     outer.finalize().to_vec()
 }
 
