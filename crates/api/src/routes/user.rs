@@ -415,6 +415,8 @@ pub async fn update_user(
     let user_id_clone = user_id.clone();
     let has_role_change = req.role.is_some();
     let has_status_change = req.status.as_deref() == Some("disabled");
+    let audit_role = req.role.clone();
+    let audit_status = req.status.clone();
 
     // BUG-09: 校验 + 更新放进 IMMEDIATE 事务，防止竞态
     let result = tokio::task::spawn_blocking(move || -> Result<(), iot_ztna_common::Error> {
@@ -471,7 +473,7 @@ pub async fn update_user(
         "update_user",
         &format!("user:{}", user_id),
         "success",
-        serde_json::json!({"role": req.role, "status": req.status}),
+        serde_json::json!({"role": audit_role, "status": audit_status}),
         "",
     );
 
